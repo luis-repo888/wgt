@@ -40,6 +40,9 @@ var version = "dev"
 func main() {
 	openLogFile()
 
+	// 记一条启动日志：日志文件里能看到界面何时启动、是哪个版本，排查版本不一致时有依据。
+	slog.Info("wgt-gui started", "version", version)
+
 	frontend, err := fs.Sub(frontendFiles, "frontend")
 	if err != nil {
 		log.Fatal(err)
