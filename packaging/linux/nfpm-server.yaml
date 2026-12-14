@@ -1,0 +1,41 @@
+# wgt-server 的 deb/rpm 打包配置：桥接程序、systemd unit 和部署脚本、nginx 模板。
+name: wgt-server
+arch: amd64
+platform: linux
+version: ${VERSION}
+section: net
+priority: optional
+maintainer: wgt maintainers <ops@example.com>
+description: wgt VPN server bridge - WebSocket to kernel WireGuard
+license: Proprietary
+
+depends:
+  - wireguard-tools
+  - nginx
+  - openssl
+  - iptables
+  - python3
+
+contents:
+  - src: ./bin/linux-amd64/wgt-server
+    dst: /usr/bin/wgt-server
+    file_info:
+      mode: 0755
+  - src: ./packaging/linux/wgt-server.service
+    dst: /usr/lib/systemd/system/wgt-server.service
+  - src: ./deploy/setup-server.sh
+    dst: /usr/share/wgt/setup-server.sh
+    file_info:
+      mode: 0755
+  - src: ./deploy/nginx/gen-selfsigned-cert.sh
+    dst: /usr/share/wgt/nginx/gen-selfsigned-cert.sh
+    file_info:
+      mode: 0755
+  - src: ./deploy/nginx/wgt.conf.template
+    dst: /usr/share/wgt/nginx/wgt.conf.template
+  - src: ./deploy/nginx/site/
+    dst: /usr/share/wgt/nginx/site/
+
+scripts:
+  postinstall: ./packaging/linux/scripts/server-postinstall.sh
+  preremove: ./packaging/linux/scripts/server-preremove.sh

@@ -1,0 +1,17 @@
+version: "2"
+
+linters:
+  settings:
+    errcheck:
+      # 以下调用都出现在清理或出错路径上，失败也没有可补救的动作；其余返回值仍必须处理。
+      exclude-functions:
+        - (io.Closer).Close
+        - (io.ReadCloser).Close
+        - (net.Conn).Close
+        - (net.Listener).Close
+        - (*net.conn).Close
+        - (*os.File).Close
+        - (golang.zx2c4.com/wireguard/tun.Device).Close
+        - (*wgt/internal/transport.PacketConn).Close
+        - (*wgt/internal/wsbind.Bind).Close
+        - os.Remove

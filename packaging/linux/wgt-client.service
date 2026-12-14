@@ -1,0 +1,19 @@
+[Unit]
+Description=wgt VPN client (WireGuard over WebSocket)
+Documentation=https://github.com/wgt/wgt
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+# -connect：开机自动连接；网络未就绪时由守护进程内部的 watchdog 重试。
+ExecStart=/usr/bin/wgt-client run -connect
+Restart=on-failure
+RestartSec=5
+# 需要 root：创建 TUN、改路由、调用 resolvectl。
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

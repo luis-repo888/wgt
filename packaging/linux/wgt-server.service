@@ -1,0 +1,23 @@
+[Unit]
+Description=wgt VPN server bridge (WebSocket to WireGuard)
+Wants=network-online.target
+After=network-online.target wg-quick@wg0.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/wgt-server run -config /etc/wgt/server.json
+# add-peer 之后 systemctl reload wgt-server，热加载用户列表，不断开现有连接。
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+# 只监听回环地址上的高位端口、只读配置，不需要任何特权。
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

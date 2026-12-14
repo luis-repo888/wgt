@@ -1,0 +1,4 @@
+#!/bin/sh
+# 升级前先卸载旧的 launchd 任务，守护进程退出时会还原路由和 DNS。
+launchctl bootout system/com.wgt.client 2>/dev/null || true
+exit 0

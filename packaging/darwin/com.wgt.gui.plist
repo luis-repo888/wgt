@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 用户登录后启动菜单栏界面。 -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.wgt.gui</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Applications/wgt VPN.app/Contents/MacOS/wgt-gui</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+</dict>
+</plist>

@@ -1,0 +1,32 @@
+# wgt-client 的 deb/rpm 打包配置，版本号由 Makefile 通过 VERSION 环境变量传入。
+name: wgt-client
+arch: amd64
+platform: linux
+version: ${VERSION}
+section: net
+priority: optional
+maintainer: wgt maintainers <ops@example.com>
+description: wgt VPN client - WireGuard tunneled over TLS WebSocket
+license: Proprietary
+
+depends:
+  - iproute2
+recommends:
+  - systemd-resolved
+
+contents:
+  - src: ./bin/linux-amd64/wgt-client
+    dst: /usr/bin/wgt-client
+    file_info:
+      mode: 0755
+  - src: ./packaging/linux/wgt-client.service
+    dst: /usr/lib/systemd/system/wgt-client.service
+
+overrides:
+  rpm:
+    depends:
+      - iproute
+
+scripts:
+  postinstall: ./packaging/linux/scripts/client-postinstall.sh
+  preremove: ./packaging/linux/scripts/client-preremove.sh

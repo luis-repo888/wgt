@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>wgt VPN</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="app">
+    <header class="app-header">
+      <h1 class="app-title">wgt VPN</h1>
+      <span id="state-pill" class="pill" data-state="loading" role="status" aria-live="polite">读取中</span>
+    </header>
+
+    <!-- 加载中：首次读取状态之前 -->
+    <section id="view-loading" class="card view" aria-busy="true">
+      <div class="spinner" aria-hidden="true"></div>
+      <p class="muted">正在读取连接状态…</p>
+    </section>
+
+    <!-- 守护进程不可用 -->
+    <section id="view-unavailable" class="card view" hidden>
+      <h2 class="card-title">后台服务未运行</h2>
+      <p class="muted">请确认 wgt-client 服务已安装并已启动，然后重试。</p>
+      <p id="unavailable-detail" class="detail"></p>
+      <button id="retry-button" class="button button-primary" type="button">重试</button>
+    </section>
+
+    <!-- 空状态：还没有导入配置 -->
+    <section id="view-empty" class="card view" hidden>
+      <h2 class="card-title">还没有连接配置</h2>
+      <p class="muted">请导入管理员发给你的配置文件（.json）。</p>
+      <button class="button button-primary import-button" type="button">导入配置文件</button>
+    </section>
+
+    <!-- 有配置：未连接 / 连接中 / 已连接 / 失败 -->
+    <section id="view-tunnel" class="card view" hidden>
+      <dl class="details">
+        <div class="detail-row">
+          <dt>服务器</dt>
+          <dd id="detail-server">—</dd>
+        </div>
+        <div class="detail-row">
+          <dt>本机地址</dt>
+          <dd id="detail-address">—</dd>
+        </div>
+        <div class="detail-row">
+          <dt>接收 / 发送</dt>
+          <dd id="detail-traffic">—</dd>
+        </div>
+        <div class="detail-row">
+          <dt>最近握手</dt>
+          <dd id="detail-handshake">—</dd>
+        </div>
+      </dl>
+
+      <p id="tunnel-message" class="message" role="alert" hidden></p>
+
+      <button id="toggle-button" class="button button-primary button-large" type="button">连接</button>
+    </section>
+
+    <footer class="app-footer">
+      <button id="reimport-button" class="button button-link import-button" type="button" hidden>导入新配置</button>
+    </footer>
+  </main>
+
+  <input id="config-input" type="file" accept=".json,application/json" hidden aria-label="选择配置文件">
+
+  <!-- 导入会覆盖已有配置，属于破坏性操作，需要二次确认 -->
+  <dialog id="confirm-dialog" class="dialog" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title" class="card-title">替换当前配置？</h2>
+      <p class="muted">导入后当前配置会被覆盖，如果正在连接会先断开。</p>
+      <div class="dialog-actions">
+        <button class="button" value="cancel" type="submit" autofocus>取消</button>
+        <button class="button button-danger" value="confirm" type="submit">替换</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

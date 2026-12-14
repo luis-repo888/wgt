@@ -1,0 +1,124 @@
+//go:build windows || darwin || guitest
+
+package main
+
+import (
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"wgt/internal/ipc"
+)
+
+// trayRefreshInterval 决定托盘图标反映状态变化的延迟；窗口打开时前端另有更快的轮询。
+const trayRefreshInterval = 3 * time.Second
+
+// tray 管理托盘图标、提示文字和菜单，状态来自定时查询守护进程。
+type tray struct {
+	app    *application.App
+	window *application.WebviewWindow
+	icon   *application.SystemTray
+
+	connectItem    *application.MenuItem
+	disconnectItem *application.MenuItem
+
+	// mu 保护 lastState：定时刷新和菜单操作在不同 goroutine 里调用 apply。
+	mu sync.Mutex
+
+	// lastState 用于只在状态变化时更新图标，避免托盘闪烁。
+	lastState ipc.State
+}
+
+func newTray(app *application.App, window *application.WebviewWindow) *tray {
+	return &tray{app: app, window: window}
+}
+
+// start 创建托盘并开始后台刷新。
+func (t *tray) start() {
+	t.icon = t.app.SystemTray.New()
+	t.icon.SetTooltip(appName)
+
+	menu := t.app.NewMenu()
+	menu.Add("打开主窗口").OnClick(func(*application.Context) {
+		showWindow(t.window)
+	})
+	menu.AddSeparator()
+
+	t.connectItem = menu.Add("连接").OnClick(func(*application.Context) {
+		go t.runAction((&VPNService{}).Connect)
+	})
+	t.disconnectItem = menu.Add("断开").OnClick(func(*application.Context) {
+		go t.runAction((&VPNService{}).Disconnect)
+	})
+	menu.AddSeparator()
+
+	menu.Add("退出界面").OnClick(func(*application.Context) {
+		t.app.Quit()
+	})
+
+	t.icon.SetMenu(menu)
+	t.icon.OnClick(func() {
+		showWindow(t.window)
+	})
+
+	t.apply(ipc.Status{State: ipc.StateDisconnected}, nil)
+	go t.refreshLoop()
+}
+
+func (t *tray) refreshLoop() {
+	ticker := time.NewTicker(trayRefreshInterval)
+	defer ticker.Stop()
+
+	for range ticker.C {
+		status, err := (&VPNService{}).Status()
+		t.apply(status, err)
+	}
+}
+
+// runAction 执行托盘菜单触发的操作，结果立即反映到托盘上。
+func (t *tray) runAction(action func() (ipc.Status, error)) {
+	status, err := action()
+	if err != nil {
+		slog.Warn("tray action failed", "error", err)
+	}
+
+	t.apply(status, err)
+}
+
+// apply 根据状态更新图标、提示文字和菜单可用性。
+func (t *tray) apply(status ipc.Status, err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	state := status.State
+	if err != nil && state == "" {
+		state = ipc.StateError
+	}
+
+	t.connectItem.SetEnabled(status.HasConfig && (state == ipc.StateDisconnected || state == ipc.StateError))
+	t.disconnectItem.SetEnabled(state == ipc.StateConnected || state == ipc.StateConnecting)
+
+	if state == t.lastState {
+		return
+	}
+	t.lastState = state
+
+	t.icon.SetIcon(statusIcon(state))
+	t.icon.SetTooltip(appName + " · " + stateLabel(state))
+}
+
+// stateLabel 是托盘提示里的中文状态。
+func stateLabel(state ipc.State) string {
+	switch state {
+	case ipc.StateConnected:
+		return "已连接"
+	case ipc.StateConnecting:
+		return "正在连接"
+	case ipc.StateError:
+		return "连接异常"
+	default:
+		return "未连接"
+	}
+}

@@ -1,0 +1,71 @@
+# wgt 的 nginx 站点配置，由 deploy/setup-server.sh 渲染，__XXX__ 占位符会被替换。
+#
+# 对外只有一个普通 HTTPS 站点：秘密路径反代到 wgt-server，其余路径是静态伪装站点。
+# wgt-server 认证失败时返回 404，由 proxy_intercept_errors 换成 nginx 自己的 404 页面，
+# 与访问任意不存在路径的响应完全一致，主动探测无法区分。
+
+limit_conn_zone $binary_remote_addr zone=wgt_conn:10m;
+limit_req_zone $binary_remote_addr zone=wgt_req:10m rate=10r/s;
+
+map $http_upgrade $wgt_connection_upgrade {
+    default upgrade;
+    '' close;
+}
+
+server {
+    listen __HTTP_PORT__;
+    listen [::]:__HTTP_PORT__;
+    server_name __DOMAIN__;
+
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen __HTTPS_PORT__ ssl http2;
+    listen [::]:__HTTPS_PORT__ ssl http2;
+    server_name __DOMAIN__;
+
+    ssl_certificate __CERT__;
+    ssl_certificate_key __KEY__;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:wgt_ssl:10m;
+    ssl_session_timeout 1d;
+
+    server_tokens off;
+
+    root __SITE_ROOT__;
+    index index.html;
+
+    location = __SECRET_PATH__ {
+        limit_conn wgt_conn 8;
+        limit_req zone=wgt_req burst=20 nodelay;
+
+        proxy_pass http://__BACKEND__;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $wgt_connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+
+        # 隧道是长连接，客户端每 15 秒 ping 一次，超时只用于回收僵死连接。
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+
+        # 升级后的连接按 proxy_buffer_size 搬运数据，默认 4k/8k 会导致大量小读写。
+        proxy_buffer_size 64k;
+        proxy_buffers 4 64k;
+        proxy_busy_buffers_size 128k;
+
+        proxy_intercept_errors on;
+        error_page 404 = @wgt_not_found;
+    }
+
+    location @wgt_not_found {
+        return 404;
+    }
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}

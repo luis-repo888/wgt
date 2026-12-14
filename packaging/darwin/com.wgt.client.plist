@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 以 root 运行 wgt-client 守护进程；不自动连接，由用户在菜单栏界面里点“连接”。 -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.wgt.client</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/local/bin/wgt-client</string>
+        <string>run</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardErrorPath</key>
+    <string>/var/log/wgt-client.log</string>
+</dict>
+</plist>

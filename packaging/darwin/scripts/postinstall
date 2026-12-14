@@ -1,0 +1,16 @@
+#!/bin/sh
+# 安装后：建配置目录（只允许 root），启动守护进程，并为当前登录用户启动菜单栏界面。
+set -e
+
+mkdir -p /etc/wgt
+chmod 700 /etc/wgt
+
+launchctl bootstrap system /Library/LaunchDaemons/com.wgt.client.plist
+
+console_user="$(stat -f %Su /dev/console)"
+if [ -n "${console_user}" ] && [ "${console_user}" != "root" ]; then
+    console_uid="$(id -u "${console_user}")"
+    launchctl bootstrap "gui/${console_uid}" /Library/LaunchAgents/com.wgt.gui.plist 2>/dev/null || true
+fi
+
+exit 0
