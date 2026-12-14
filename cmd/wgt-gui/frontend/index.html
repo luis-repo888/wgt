@@ -7,58 +7,72 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <!-- 文案由 i18n.js 按 data-i18n 填入；这里写的中文只在脚本加载前短暂显示。 -->
   <main class="app">
     <header class="app-header">
       <h1 class="app-title">wgt VPN</h1>
-      <span id="state-pill" class="pill" data-state="loading" role="status" aria-live="polite">读取中</span>
+      <div class="header-actions">
+        <span id="state-pill" class="pill" data-state="loading" role="status" aria-live="polite">读取中</span>
+        <!-- 齿轮图标来自 Feather Icons（MIT） -->
+        <button id="settings-button" class="button button-icon-only" type="button"
+          data-i18n-aria-label="action.settings" data-i18n-title="action.settings" aria-label="设置" title="设置">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
     </header>
 
     <!-- 加载中：首次读取状态之前 -->
     <section id="view-loading" class="card view" aria-busy="true">
       <div class="spinner" aria-hidden="true"></div>
-      <p class="muted">正在读取连接状态…</p>
+      <p class="muted" data-i18n="loading.text">正在读取连接状态…</p>
     </section>
 
     <!-- 守护进程不可用 -->
     <section id="view-unavailable" class="card view" hidden>
-      <h2 class="card-title">后台服务未运行</h2>
-      <p class="muted">请确认 wgt-client 服务已安装并启动后重试。</p>
+      <h2 class="card-title" data-i18n="unavailable.title">后台服务未运行</h2>
+      <p class="muted" data-i18n="unavailable.text">请确认 wgt-client 服务已安装并启动后重试。</p>
       <p id="unavailable-detail" class="detail"></p>
-      <button id="retry-button" class="button button-primary" type="button">重试</button>
+      <button id="retry-button" class="button button-primary" type="button" data-i18n="action.retry">重试</button>
     </section>
 
     <!-- 空状态：还没有导入任何服务器 -->
     <section id="view-empty" class="card view" hidden>
-      <h2 class="card-title">还没有服务器</h2>
-      <p class="muted">请导入管理员发给你的配置文件（.json）。</p>
-      <button class="button button-primary import-button" type="button">导入配置文件</button>
+      <h2 class="card-title" data-i18n="empty.title">还没有服务器</h2>
+      <p class="muted" data-i18n="empty.text">请导入管理员发给你的配置文件（.json）。</p>
+      <button class="button button-primary import-button" type="button" data-i18n="action.importFile">导入配置文件</button>
     </section>
 
     <!-- 有配置：未连接 / 连接中 / 已连接 / 失败 -->
     <section id="view-tunnel" class="card view" hidden>
       <div class="server-picker">
-        <label class="server-label" for="server-select">服务器</label>
+        <label class="server-label" for="server-select" data-i18n="server.label">服务器</label>
         <div class="server-controls">
           <select id="server-select" class="select"></select>
-          <button id="remove-button" class="button button-icon" type="button" aria-label="删除所选服务器" title="删除所选服务器">删除</button>
+          <button id="remove-button" class="button button-icon" type="button" data-i18n="server.remove"
+            data-i18n-aria-label="server.removeLabel" data-i18n-title="server.removeLabel"
+            aria-label="删除所选服务器" title="删除所选服务器">删除</button>
         </div>
       </div>
 
       <dl class="details">
         <div class="detail-row">
-          <dt>地址</dt>
+          <dt data-i18n="detail.server">地址</dt>
           <dd id="detail-server">—</dd>
         </div>
         <div class="detail-row">
-          <dt>本机地址</dt>
+          <dt data-i18n="detail.address">本机地址</dt>
           <dd id="detail-address">—</dd>
         </div>
         <div class="detail-row">
-          <dt>接收 / 发送</dt>
+          <dt data-i18n="detail.traffic">接收 / 发送</dt>
           <dd id="detail-traffic">—</dd>
         </div>
         <div class="detail-row">
-          <dt>最近握手</dt>
+          <dt data-i18n="detail.handshake">最近握手</dt>
           <dd id="detail-handshake">—</dd>
         </div>
       </dl>
@@ -70,28 +84,29 @@
 
     <footer class="app-footer">
       <div class="footer-actions">
-        <button id="reimport-button" class="button button-link import-button" type="button" hidden>添加服务器</button>
+        <button id="reimport-button" class="button button-link import-button" type="button" data-i18n="action.addServer" hidden>添加服务器</button>
         <!-- 服务异常时最需要诊断包，所以不随连接状态隐藏，只看平台是否支持 -->
-        <button id="export-button" class="button button-link" type="button" hidden>导出诊断包</button>
+        <button id="export-button" class="button button-link" type="button" data-i18n="action.export" hidden>导出诊断包</button>
       </div>
       <p id="version-text" class="version-text"></p>
     </footer>
   </main>
 
-  <input id="config-input" type="file" accept=".json,application/json" hidden aria-label="选择配置文件">
+  <input id="config-input" type="file" accept=".json,application/json" hidden
+    data-i18n-aria-label="config.inputLabel" aria-label="选择配置文件">
 
   <!-- 选好文件后给服务器起名；同名会覆盖已有服务器，按钮变成危险色并说明 -->
   <dialog id="import-dialog" class="dialog" aria-labelledby="import-title">
     <form method="dialog">
-      <h2 id="import-title" class="card-title">添加服务器</h2>
+      <h2 id="import-title" class="card-title" data-i18n="import.title">添加服务器</h2>
       <label class="field">
-        <span class="field-label">名称</span>
+        <span class="field-label" data-i18n="import.name">名称</span>
         <input id="import-name" class="input" type="text" maxlength="64" autocomplete="off" spellcheck="false" required
           pattern="[A-Za-z0-9_\-][A-Za-z0-9._\-]*" aria-describedby="import-hint">
       </label>
-      <p id="import-hint" class="hint">只能用字母、数字和 . _ -，例如 sg、jp。</p>
+      <p id="import-hint" class="hint"></p>
       <div class="dialog-actions">
-        <button class="button" value="cancel" type="submit" formnovalidate>取消</button>
+        <button class="button" value="cancel" type="submit" formnovalidate data-i18n="action.cancel">取消</button>
         <button id="import-confirm" class="button button-primary" value="confirm" type="submit">添加</button>
       </div>
     </form>
@@ -100,11 +115,42 @@
   <!-- 删除服务器是破坏性操作，需要二次确认 -->
   <dialog id="remove-dialog" class="dialog" aria-labelledby="remove-title">
     <form method="dialog">
-      <h2 id="remove-title" class="card-title">删除服务器？</h2>
+      <h2 id="remove-title" class="card-title" data-i18n="remove.title">删除服务器？</h2>
       <p id="remove-text" class="muted"></p>
       <div class="dialog-actions">
-        <button class="button" value="cancel" type="submit" autofocus>取消</button>
-        <button class="button button-danger" value="confirm" type="submit">删除</button>
+        <button class="button" value="cancel" type="submit" autofocus data-i18n="action.cancel">取消</button>
+        <button class="button button-danger" value="confirm" type="submit" data-i18n="action.remove">删除</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 设置：每个用户各自保存；登录后启动关闭时，登录后自动连接不可选 -->
+  <dialog id="settings-dialog" class="dialog" aria-labelledby="settings-title">
+    <form method="dialog">
+      <h2 id="settings-title" class="card-title" data-i18n="settings.title">设置</h2>
+      <label class="switch-row">
+        <span data-i18n="settings.launch">登录后启动 wgt</span>
+        <input id="setting-launch" class="switch" type="checkbox" role="switch">
+      </label>
+      <div class="field">
+        <label class="switch-row">
+          <span data-i18n="settings.connect">登录后自动连接</span>
+          <input id="setting-connect" class="switch" type="checkbox" role="switch" aria-describedby="setting-connect-hint">
+        </label>
+        <p id="setting-connect-hint" class="hint"></p>
+      </div>
+      <label class="field">
+        <span class="field-label" data-i18n="settings.language">语言</span>
+        <select id="setting-language" class="select">
+          <option value="system" data-i18n="settings.languageSystem">跟随系统</option>
+          <!-- 语言名用各自的写法，切换前后都认得出 -->
+          <option value="zh">中文</option>
+          <option value="en">English</option>
+        </select>
+      </label>
+      <div class="dialog-actions">
+        <button class="button" value="cancel" type="submit" formnovalidate data-i18n="action.cancel">取消</button>
+        <button class="button button-primary" value="confirm" type="submit" data-i18n="action.save">保存</button>
       </div>
     </form>
   </dialog>

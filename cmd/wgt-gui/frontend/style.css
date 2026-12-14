@@ -237,6 +237,85 @@ body {
   color: var(--color-danger);
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* 只有图标的按钮：设置齿轮 */
+.button.button-icon-only {
+  display: inline-flex;
+  padding: var(--space-2);
+  border-color: transparent;
+  background: none;
+  color: var(--color-muted);
+}
+
+.button.button-icon-only:hover {
+  color: var(--color-text);
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+/* 开关：复选框去掉原生外观画成滑块，键盘和屏幕阅读器行为不变 */
+.switch {
+  --switch-width: 36px;
+  --switch-height: 20px;
+  --switch-knob: 14px;
+
+  appearance: none;
+  flex-shrink: 0;
+  position: relative;
+  width: var(--switch-width);
+  height: var(--switch-height);
+  margin: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-border);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.switch::before {
+  content: "";
+  position: absolute;
+  top: calc((var(--switch-height) - var(--switch-knob)) / 2);
+  left: calc((var(--switch-height) - var(--switch-knob)) / 2);
+  width: var(--switch-knob);
+  height: var(--switch-knob);
+  border-radius: 50%;
+  background: var(--color-surface);
+  transition: transform 0.15s;
+}
+
+.switch:checked {
+  background: var(--color-primary);
+}
+
+.switch:checked::before {
+  transform: translateX(calc(var(--switch-width) - var(--switch-height)));
+}
+
+.switch:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .switch::before { transition: none; }
+}
+
 .message {
   margin: 0;
   padding: var(--space-2) var(--space-3);
@@ -353,6 +432,11 @@ body {
   border-radius: var(--radius-medium);
   background: var(--color-surface);
   color: var(--color-text);
+}
+
+/* 设置对话框固定宽度：提示文字随开关变化时，对话框不跟着变宽变窄 */
+#settings-dialog {
+  width: 320px;
 }
 
 .dialog::backdrop {

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -21,8 +22,15 @@ type tray struct {
 	window *application.WebviewWindow
 	icon   *application.SystemTray
 
+	openItem       *application.MenuItem
 	connectItem    *application.MenuItem
 	disconnectItem *application.MenuItem
+	logsItem       *application.MenuItem
+	versionItem    *application.MenuItem
+	quitItem       *application.MenuItem
+
+	// texts 是当前界面语言的文字，切换语言时整体替换。
+	texts trayText
 
 	// mu 保护 lastState：定时刷新和菜单操作在不同 goroutine 里调用 apply。
 	mu sync.Mutex
@@ -31,8 +39,30 @@ type tray struct {
 	lastState ipc.State
 }
 
-func newTray(app *application.App, window *application.WebviewWindow) *tray {
-	return &tray{app: app, window: window}
+func newTray(app *application.App, window *application.WebviewWindow, language Language) *tray {
+	return &tray{app: app, window: window, texts: textsFor(language)}
+}
+
+// setLanguage 切换托盘菜单和提示的语言。
+func (t *tray) setLanguage(language Language) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	t.texts = textsFor(language)
+	t.applyTexts()
+	t.icon.SetTooltip(appName + " · " + t.texts.stateLabel(t.lastState))
+}
+
+// applyTexts 把当前语言的文字写到菜单项上；调用方负责并发保护（start 时还没有其他 goroutine）。
+func (t *tray) applyTexts() {
+	t.openItem.SetLabel(t.texts.openWindow)
+	t.connectItem.SetLabel(t.texts.connect)
+	t.disconnectItem.SetLabel(t.texts.disconnect)
+	if t.logsItem != nil {
+		t.logsItem.SetLabel(t.texts.openLogs)
+	}
+	t.versionItem.SetLabel(fmt.Sprintf(t.texts.versionFmt, version))
+	t.quitItem.SetLabel(t.texts.quit)
 }
 
 // start 创建托盘并开始后台刷新。
@@ -41,33 +71,34 @@ func (t *tray) start() {
 	t.icon.SetTooltip(appName)
 
 	menu := t.app.NewMenu()
-	menu.Add("打开主窗口").OnClick(func(*application.Context) {
+	t.openItem = menu.Add("").OnClick(func(*application.Context) {
 		showWindow(t.window)
 	})
 	menu.AddSeparator()
 
-	t.connectItem = menu.Add("连接").OnClick(func(*application.Context) {
+	t.connectItem = menu.Add("").OnClick(func(*application.Context) {
 		// 托盘不选服务器，连接上次用的那台。
 		go t.runAction(func() (ipc.Status, error) { return (&VPNService{}).Connect("") })
 	})
-	t.disconnectItem = menu.Add("断开").OnClick(func(*application.Context) {
+	t.disconnectItem = menu.Add("").OnClick(func(*application.Context) {
 		go t.runAction((&VPNService{}).Disconnect)
 	})
 	menu.AddSeparator()
 
 	if supportsDiagnostics() {
-		menu.Add("打开日志").OnClick(func(*application.Context) {
+		t.logsItem = menu.Add("").OnClick(func(*application.Context) {
 			if err := openLogs(); err != nil {
 				slog.Warn("open logs failed", "error", err)
 			}
 		})
 	}
-	menu.Add("版本 " + version).SetEnabled(false)
+	t.versionItem = menu.Add("").SetEnabled(false)
 	menu.AddSeparator()
 
-	menu.Add("退出界面").OnClick(func(*application.Context) {
+	t.quitItem = menu.Add("").OnClick(func(*application.Context) {
 		t.app.Quit()
 	})
+	t.applyTexts()
 
 	t.icon.SetMenu(menu)
 	t.icon.OnClick(func() {
@@ -118,19 +149,5 @@ func (t *tray) apply(status ipc.Status, err error) {
 	t.lastState = state
 
 	t.icon.SetIcon(statusIcon(state))
-	t.icon.SetTooltip(appName + " · " + stateLabel(state))
-}
-
-// stateLabel 是托盘提示里的中文状态。
-func stateLabel(state ipc.State) string {
-	switch state {
-	case ipc.StateConnected:
-		return "已连接"
-	case ipc.StateConnecting:
-		return "正在连接"
-	case ipc.StateError:
-		return "连接异常"
-	default:
-		return "未连接"
-	}
+	t.icon.SetTooltip(appName + " · " + t.texts.stateLabel(state))
 }

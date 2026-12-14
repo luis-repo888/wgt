@@ -12,10 +12,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
+	"wgt/internal/ipc"
 	"wgt/internal/logfile"
 )
 
@@ -25,6 +27,10 @@ const (
 
 	windowWidth  = 380
 	windowHeight = 560
+
+	// 登录自启后等待守护进程就绪的重试次数和间隔，合计约一分钟。
+	connectOnLoginAttempts      = 20
+	connectOnLoginRetryInterval = 3 * time.Second
 
 	// macOS 上的日志位置（相对用户主目录）和轮转阈值。
 	darwinLogPath = "Library/Logs/wgt-gui.log"
@@ -50,6 +56,8 @@ func main() {
 
 	var window *application.WebviewWindow
 
+	settings := newSettingsService()
+
 	app := application.New(application.Options{
 		Name:        appName,
 		Description: "WireGuard over WebSocket VPN client",
@@ -58,6 +66,7 @@ func main() {
 		Logger: slog.New(slog.NewTextHandler(log.Writer(), &slog.HandlerOptions{Level: slog.LevelWarn})),
 		Services: []application.Service{
 			application.NewService(&VPNService{}),
+			application.NewService(settings),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(frontend),
@@ -89,7 +98,15 @@ func main() {
 		event.Cancel()
 	})
 
-	newTray(app, window).start()
+	setupSettings(app, settings)
+
+	trayIcon := newTray(app, window, settings.resolvedLanguage())
+	settings.onLanguageChange = trayIcon.setLanguage
+	trayIcon.start()
+
+	if launchedAtLogin(os.Args[1:]) && settings.shouldConnectOnLogin() {
+		go connectOnLogin()
+	}
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
@@ -117,6 +134,57 @@ func openLogFile() {
 	}
 
 	log.SetOutput(writer)
+}
+
+// newSettingsService 读取设置文件路径和系统语言；路径取不到时设置读写会报错，界面其他功能不受影响。
+func newSettingsService() *SettingsService {
+	path, err := settingsPath()
+	if err != nil {
+		slog.Warn("locate settings file failed", "error", err)
+	}
+
+	return &SettingsService{path: path, systemLanguages: systemLanguages()}
+}
+
+// setupSettings 登记登录自启的实现，第一次运行时写入默认设置。
+func setupSettings(app *application.App, settings *SettingsService) {
+	item, err := newLoginItem(app)
+	if err != nil {
+		slog.Warn("login item unavailable", "error", err)
+	} else {
+		settings.loginItem = item
+	}
+
+	if err := settings.initDefaults(); err != nil {
+		slog.Warn("initialize settings failed", "error", err)
+	}
+}
+
+// connectOnLogin 登录自启后连接上次的服务器。登录时守护进程可能还没就绪，
+// 查询不到状态就隔一会儿重试；已经连着或正在连时什么也不做。
+func connectOnLogin() {
+	service := &VPNService{}
+	for attempt := 1; attempt <= connectOnLoginAttempts; attempt++ {
+		status, err := service.Status()
+		if err != nil {
+			time.Sleep(connectOnLoginRetryInterval)
+			continue
+		}
+
+		if status.State == ipc.StateConnected || status.State == ipc.StateConnecting {
+			return
+		}
+
+		if _, err := service.Connect(""); err != nil {
+			slog.Warn("connect on login failed", "error", err)
+			return
+		}
+
+		slog.Info("connected on login", "server", status.Server)
+		return
+	}
+
+	slog.Warn("connect on login skipped, client service unavailable")
 }
 
 func showWindow(window *application.WebviewWindow) {

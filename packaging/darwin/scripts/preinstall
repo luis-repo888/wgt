@@ -1,6 +1,6 @@
 #!/bin/sh
 # 升级前先卸载旧的 launchd 任务，守护进程退出时会还原路由和 DNS。
-# 界面也要停掉，否则 postinstall 注册时发现已加载会失败，升级后仍在运行旧版界面。
+# 界面也要停掉，否则升级后仍在运行旧版界面；旧版的全局 LaunchAgent 和新版按用户登记的 label 相同。
 launchctl bootout system/com.wgt.client 2>/dev/null || true
 
 console_user="$(stat -f %Su /dev/console)"

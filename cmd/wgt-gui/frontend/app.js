@@ -1,18 +1,15 @@
-// 前端只负责展示：所有操作通过 Wails 绑定转发给 Go 端的 VPNService，再由守护进程执行。
+// 前端只负责展示：所有操作通过 Wails 绑定转发给 Go 端的 VPNService，再由守护进程执行；
+// 设置（登录自启、语言）由 SettingsService 保存在当前用户自己的配置目录。
 import { Call } from "/wails/runtime.js";
+import { setLanguage, t } from "./i18n.js";
 
 const SERVICE = "main.VPNService";
+const SETTINGS_SERVICE = "main.SettingsService";
 const POLL_INTERVAL_MS = 2000;
 const TOAST_DURATION_MS = 3000;
 
-const STATE_LABELS = {
-  loading: "读取中",
-  unavailable: "服务异常",
-  disconnected: "未连接",
-  connecting: "正在连接",
-  connected: "已连接",
-  error: "连接失败",
-};
+// 状态胶囊能显示的状态，文案 key 为 state.<状态>。
+const KNOWN_STATES = ["loading", "unavailable", "disconnected", "connecting", "connected", "error"];
 
 const elements = {
   pill: document.getElementById("state-pill"),
@@ -41,6 +38,12 @@ const elements = {
   removeDialog: document.getElementById("remove-dialog"),
   removeText: document.getElementById("remove-text"),
   toast: document.getElementById("toast"),
+  settingsButton: document.getElementById("settings-button"),
+  settingsDialog: document.getElementById("settings-dialog"),
+  settingLaunch: document.getElementById("setting-launch"),
+  settingConnect: document.getElementById("setting-connect"),
+  settingConnectHint: document.getElementById("setting-connect-hint"),
+  settingLanguage: document.getElementById("setting-language"),
 };
 
 // 当前状态和是否有操作在进行中；操作进行时轮询结果不覆盖按钮状态。
@@ -50,13 +53,18 @@ let pendingAction = null;
 // 下拉框里选中的服务器；轮询不改它，只在它被删掉或还没选过时跟随守护进程的默认服务器。
 let selectedServer = null;
 
-const IMPORT_HINT = "只能用字母、数字和 . _ -，例如 sg、jp。";
-
 // 界面自身的版本，启动时读取一次；服务版本随每次状态查询更新。
 let guiVersion = null;
 
+// 设置对话框打开时读取到的设置，保存时在它的基础上修改。
+let currentSettings = null;
+
 function callService(method, ...args) {
   return Call.ByName(`${SERVICE}.${method}`, ...args);
+}
+
+function callSettings(method, ...args) {
+  return Call.ByName(`${SETTINGS_SERVICE}.${method}`, ...args);
 }
 
 function errorText(error) {
@@ -66,23 +74,23 @@ function errorText(error) {
   return String(error);
 }
 
-// 常见错误的中文结论，原始信息附在后面便于排查。
+// 常见错误的结论（守护进程的原始错误是英文），原始信息附在后面便于排查。
 const FRIENDLY_ERRORS = [
-  ["pin mismatch", "服务器证书与配置不符，可能遭到劫持或配置已过期"],
-  ["status 404", "认证失败，请联系管理员确认账号是否有效"],
-  ["no such host", "无法解析服务器域名，请检查网络"],
-  ["connection refused", "服务器拒绝连接"],
-  ["i/o timeout", "连接服务器超时，请检查网络"],
-  ["no server imported", "还没有导入服务器"],
-  ["several servers imported", "请先在主窗口选择要连接的服务器"],
-  ["server not found", "服务器不存在，可能已被删除"],
-  ["invalid server name", "名称只能用字母、数字和 . _ -"],
+  ["pin mismatch", "error.pinMismatch"],
+  ["status 404", "error.authFailed"],
+  ["no such host", "error.noHost"],
+  ["connection refused", "error.refused"],
+  ["i/o timeout", "error.timeout"],
+  ["no server imported", "error.noServer"],
+  ["several servers imported", "error.selectServer"],
+  ["server not found", "error.serverNotFound"],
+  ["invalid server name", "error.invalidName"],
 ];
 
 function friendlyError(message) {
-  for (const [pattern, summary] of FRIENDLY_ERRORS) {
+  for (const [pattern, key] of FRIENDLY_ERRORS) {
     if (message.includes(pattern)) {
-      return `${summary}（${message}）`;
+      return t("error.withDetail", { summary: t(key), detail: message });
     }
   }
   return message;
@@ -100,7 +108,7 @@ function showView(view) {
 
 function setPill(state) {
   elements.pill.dataset.state = state;
-  elements.pill.textContent = STATE_LABELS[state] ?? state;
+  elements.pill.textContent = KNOWN_STATES.includes(state) ? t(`state.${state}`) : state;
 }
 
 function formatBytes(bytes) {
@@ -122,9 +130,9 @@ function formatHandshake(timestamp) {
 
   const seconds = Math.max(0, Math.round((Date.now() - time) / 1000));
   if (seconds < 60) {
-    return `${seconds} 秒前`;
+    return t("handshake.seconds", { count: seconds });
   }
-  return `${Math.round(seconds / 60)} 分钟前`;
+  return t("handshake.minutes", { count: Math.round(seconds / 60) });
 }
 
 function showMessage(text, tone) {
@@ -149,9 +157,9 @@ function renderVersion(daemonVersion) {
   }
 
   const isMismatch = Boolean(daemonVersion) && daemonVersion !== guiVersion;
-  let text = `界面 ${guiVersion} · 服务 ${daemonVersion || "—"}`;
+  let text = t("version.text", { gui: guiVersion, daemon: daemonVersion || "—" });
   if (isMismatch) {
-    text += "（版本不一致，请重新安装）";
+    text += t("version.mismatch");
   }
 
   elements.versionText.textContent = text;
@@ -159,6 +167,8 @@ function renderVersion(daemonVersion) {
 }
 
 function renderUnavailable(message) {
+  // 服务不可用时旧状态已不可信，清掉，避免切换语言等重画时又显示出来。
+  lastStatus = null;
   renderVersion(null);
   setPill("unavailable");
   showView(elements.viewUnavailable);
@@ -186,13 +196,14 @@ function renderServers(status) {
     selectedServer = status.server || names[0] || null;
   }
 
-  const signature = JSON.stringify(servers);
+  // 签名带上语言：切换语言后“配置无效”的标注要重新生成。
+  const signature = JSON.stringify([document.documentElement.lang, servers]);
   if (elements.serverSelect.dataset.signature !== signature) {
     elements.serverSelect.replaceChildren(
       ...servers.map((server) => {
         const option = document.createElement("option");
         option.value = server.name;
-        option.textContent = server.error ? `${server.name}（配置无效）` : server.name;
+        option.textContent = server.error ? t("server.invalid", { name: server.name }) : server.name;
         return option;
       }),
     );
@@ -238,7 +249,7 @@ function renderStatus(status) {
 
   // 连接中时的错误是“正在重试”的提示，用警告色；失败状态用错误色。
   if (status.state === "connecting") {
-    showMessage(status.error ? `正在重试：${friendlyError(status.error)}` : "", "warning");
+    showMessage(status.error ? t("message.retrying", { error: friendlyError(status.error) }) : "", "warning");
   } else if (status.state === "error") {
     showMessage(friendlyError(status.error), "error");
   } else {
@@ -247,12 +258,23 @@ function renderStatus(status) {
 
   elements.toggleButton.disabled = !selectedServer || Boolean(selected?.error);
   if (isActive && isSelectedCurrent) {
-    elements.toggleButton.textContent = "断开";
+    elements.toggleButton.textContent = t("action.disconnect");
     elements.toggleButton.dataset.variant = "disconnect";
   } else {
-    elements.toggleButton.textContent = isActive ? `切换到 ${selectedServer}` : status.state === "error" ? "重试连接" : "连接";
+    elements.toggleButton.textContent = connectLabel(status.state, isActive);
     elements.toggleButton.dataset.variant = "connect";
   }
+}
+
+// connectLabel 是“连接”按钮的文字：连着别的服务器时是切换，失败后是重试。
+function connectLabel(state, isActive) {
+  if (isActive) {
+    return t("action.switchTo", { name: selectedServer });
+  }
+  if (state === "error") {
+    return t("action.retryConnect");
+  }
+  return t("action.connect");
 }
 
 async function refresh() {
@@ -302,10 +324,10 @@ async function runAction(label, action) {
 function onToggle() {
   const isActive = lastStatus && isActiveState(lastStatus.state);
   if (isActive && selectedServer === lastStatus.server) {
-    runAction("正在断开…", () => callService("Disconnect"));
+    runAction(t("action.disconnecting"), () => callService("Disconnect"));
   } else {
     const name = selectedServer;
-    runAction("正在连接…", () => callService("Connect", name));
+    runAction(t("action.connecting"), () => callService("Connect", name));
   }
 }
 
@@ -345,16 +367,16 @@ function updateImportHint() {
   const exists = lastStatus?.servers?.some((server) => server.name === name) ?? false;
   const inUse = exists && name === lastStatus?.server && isActiveState(lastStatus?.state);
 
-  let hint = IMPORT_HINT;
+  let hint = t("import.hint");
   if (inUse) {
-    hint = `已有同名服务器「${name}」且正在使用，覆盖后下次连接时生效。`;
+    hint = t("import.inUse", { name });
   } else if (exists) {
-    hint = `已有同名服务器「${name}」，添加后会覆盖它。`;
+    hint = t("import.exists", { name });
   }
 
   elements.importHint.textContent = hint;
   elements.importHint.dataset.tone = exists ? "warning" : "";
-  elements.importConfirm.textContent = exists ? "覆盖" : "添加";
+  elements.importConfirm.textContent = exists ? t("action.overwrite") : t("action.add");
   elements.importConfirm.classList.toggle("button-danger", exists);
   elements.importConfirm.classList.toggle("button-primary", !exists);
 }
@@ -378,9 +400,9 @@ async function onConfigSelected() {
     renderStatus(await callService("ImportConfig", content, name));
     selectedServer = name;
     renderStatus(lastStatus);
-    showToast(`已添加服务器「${name}」，可以连接了`);
+    showToast(t("import.done", { name }));
   } catch (error) {
-    showToast(`导入失败：${friendlyError(errorText(error))}`);
+    showToast(t("import.failed", { error: friendlyError(errorText(error)) }));
   }
 }
 
@@ -390,9 +412,9 @@ async function onRemoveClicked() {
     return;
   }
 
-  let text = `将删除「${name}」的配置，之后需要重新导入才能连接。`;
+  let text = t("remove.text", { name });
   if (name === lastStatus?.server && isActiveState(lastStatus?.state)) {
-    text += "当前正在连接，会先断开。";
+    text += t("remove.textActive");
   }
   elements.removeText.textContent = text;
 
@@ -403,9 +425,9 @@ async function onRemoveClicked() {
   try {
     selectedServer = null;
     renderStatus(await callService("RemoveServer", name));
-    showToast(`已删除服务器「${name}」`);
+    showToast(t("remove.done", { name }));
   } catch (error) {
-    showToast(`删除失败：${friendlyError(errorText(error))}`);
+    showToast(t("remove.failed", { error: friendlyError(errorText(error)) }));
     await refresh();
   }
 }
@@ -417,30 +439,92 @@ async function loadAppInfo() {
     elements.exportButton.hidden = !info.supports_diagnostics;
     renderVersion(lastStatus?.version);
   } catch (error) {
-    elements.versionText.textContent = `读取版本失败：${errorText(error)}`;
+    elements.versionText.textContent = t("version.loadFailed", { error: errorText(error) });
   }
 }
 
 // onExport 弹出保存对话框导出诊断包；用户取消时后端返回空路径，不提示。
 async function onExport() {
-  const label = elements.exportButton.textContent;
   elements.exportButton.disabled = true;
-  elements.exportButton.textContent = "正在导出…";
+  elements.exportButton.textContent = t("action.exporting");
 
   try {
     const path = await callService("ExportDiagnostics");
     if (path) {
-      showToast(`诊断包已保存：${path.split("/").pop()}`);
+      showToast(t("export.done", { file: path.split("/").pop() }));
     }
   } catch (error) {
-    showToast(`导出失败：${errorText(error)}`);
+    showToast(t("export.failed", { error: errorText(error) }));
   } finally {
     elements.exportButton.disabled = false;
-    elements.exportButton.textContent = label;
+    elements.exportButton.textContent = t("action.export");
+  }
+}
+
+// applyLanguage 切换静态文案，再按最新状态重画动态文案（按钮、胶囊、版本等）。
+function applyLanguage(language) {
+  setLanguage(language);
+  renderVersion(lastStatus?.version);
+  if (lastStatus) {
+    renderStatus(lastStatus);
+  } else {
+    setPill(elements.pill.dataset.state);
+  }
+}
+
+// loadSettings 启动时读取设置并应用界面语言；读不到时保持中文，不影响连接功能。
+async function loadSettings() {
+  try {
+    currentSettings = await callSettings("Get");
+    applyLanguage(currentSettings.resolved_language);
+  } catch (error) {
+    applyLanguage("zh");
+    showToast(t("settings.loadFailed", { error: errorText(error) }));
+  }
+}
+
+// updateConnectSetting 登录后启动关闭时，登录后自动连接不可选。
+function updateConnectSetting() {
+  const canConnectOnLogin = elements.settingLaunch.checked;
+  elements.settingConnect.disabled = !canConnectOnLogin;
+  elements.settingConnectHint.textContent = canConnectOnLogin ? t("settings.connectHint") : t("settings.connectDisabled");
+}
+
+// onSettingsClicked 打开设置对话框，每次打开都重新读取（登录项可能在系统设置里被改过），保存后立即生效。
+async function onSettingsClicked() {
+  try {
+    currentSettings = await callSettings("Get");
+  } catch (error) {
+    showToast(t("settings.loadFailed", { error: errorText(error) }));
+    return;
+  }
+
+  elements.settingLaunch.checked = currentSettings.launch_at_login;
+  elements.settingConnect.checked = currentSettings.connect_on_login;
+  elements.settingLanguage.value = currentSettings.language;
+  updateConnectSetting();
+
+  if ((await openDialog(elements.settingsDialog)) !== "confirm") {
+    return;
+  }
+
+  try {
+    currentSettings = await callSettings("Save", {
+      ...currentSettings,
+      launch_at_login: elements.settingLaunch.checked,
+      connect_on_login: elements.settingConnect.checked,
+      language: elements.settingLanguage.value,
+    });
+    applyLanguage(currentSettings.resolved_language);
+    showToast(t("settings.saved"));
+  } catch (error) {
+    showToast(t("settings.saveFailed", { error: errorText(error) }));
   }
 }
 
 elements.toggleButton.addEventListener("click", onToggle);
+elements.settingsButton.addEventListener("click", onSettingsClicked);
+elements.settingLaunch.addEventListener("change", updateConnectSetting);
 elements.serverSelect.addEventListener("change", onServerSelected);
 elements.removeButton.addEventListener("click", onRemoveClicked);
 elements.importName.addEventListener("input", updateImportHint);
@@ -455,6 +539,7 @@ for (const button of document.querySelectorAll(".import-button")) {
 }
 elements.configInput.addEventListener("change", onConfigSelected);
 
+loadSettings();
 loadAppInfo();
 refresh();
 setInterval(() => {

@@ -85,6 +85,12 @@ macOS 需要 13（Ventura）及以上。日志在 `/var/log/wgt-client.log`（�
 
 客户端可以导入多台服务器（比如新加坡一台、日本一台），同一时间只连一台，可以随时切换；界面里用下拉框选择，切换时自动断开当前连接。
 
+界面右上角的齿轮是设置，每个用户各自保存（Windows 在 `%AppData%\wgt\gui.json`，macOS 在 `~/Library/Application Support/wgt/gui.json`）：
+
+- **登录后启动 wgt**：默认开启。Windows 写当前用户的 `HKCU\...\CurrentVersion\Run`，macOS 写 `~/Library/LaunchAgents/com.wgt.gui.plist`，下次登录生效。
+- **登录后自动连接**：默认关闭。只在登录自启时连接上次使用的服务器，手动打开界面不会自动连接；需要先开启“登录后启动 wgt”。
+- **语言**：跟随系统（默认）/ 中文 / English，保存后主窗口和托盘菜单立即切换；系统首选语言不是中文时用英文。
+
 命令行（所有平台）：
 
 ```bash

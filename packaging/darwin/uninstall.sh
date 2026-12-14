@@ -8,8 +8,11 @@ readonly RUN_DIR="/var/run/wgt"
 readonly DAEMON_LOG="/var/log/wgt-client.log"
 readonly DAEMON_STDERR_LOG="/var/log/wgt-client.stderr.log"
 readonly GUI_LOG="Library/Logs/wgt-gui.log"
+readonly GUI_LOGIN_ITEM="Library/LaunchAgents/com.wgt.gui.plist"
+readonly GUI_SETTINGS="Library/Application Support/wgt"
 
-# remove_console_user_gui 停掉当前登录用户的菜单栏界面并删除其日志；没有图形会话登录时跳过。
+# remove_console_user_gui 停掉当前登录用户的菜单栏界面，删除其登录自启、界面设置和日志；没有图形会话登录时跳过。
+# 其他用户的登录自启只能留下，程序删掉后 launchd 登录时找不到可执行文件，不会启动。
 remove_console_user_gui() {
     local console_user
     console_user="$(stat -f %Su /dev/console)"
@@ -21,7 +24,8 @@ remove_console_user_gui() {
 
     local home
     home="$(dscl . -read "/Users/${console_user}" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //')"
-    rm -f "${home:?}/${GUI_LOG}" "${home:?}/${GUI_LOG}.1"
+    rm -f "${home:?}/${GUI_LOG}" "${home:?}/${GUI_LOG}.1" "${home:?}/${GUI_LOGIN_ITEM}"
+    rm -rf "${home:?}/${GUI_SETTINGS:?}"
 }
 
 main() {

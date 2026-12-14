@@ -1,5 +1,5 @@
 #!/bin/sh
-# 安装后：建配置目录（只允许 root），启动守护进程，并为当前登录用户启动菜单栏界面。
+# 安装后：建配置目录（只允许 root），启动守护进程，并为当前登录用户打开菜单栏界面。
 set -e
 
 mkdir -p /etc/wgt
@@ -7,10 +7,15 @@ chmod 700 /etc/wgt
 
 launchctl bootstrap system /Library/LaunchDaemons/com.wgt.client.plist
 
+# 旧版装的是对所有用户生效的全局 LaunchAgent；登录自启现在由界面按用户写到 ~/Library/LaunchAgents，
+# 全局的不删会在登录时多启动一次。
+rm -f /Library/LaunchAgents/com.wgt.gui.plist
+
+# 用 open 以登录用户身份启动（不带 -autostart，不会触发登录后自动连接）；
+# 界面第一次运行时会按默认设置登记该用户的登录自启。
 console_user="$(stat -f %Su /dev/console)"
 if [ -n "${console_user}" ] && [ "${console_user}" != "root" ]; then
-    console_uid="$(id -u "${console_user}")"
-    launchctl bootstrap "gui/${console_uid}" /Library/LaunchAgents/com.wgt.gui.plist 2>/dev/null || true
+    launchctl asuser "$(id -u "${console_user}")" sudo -u "${console_user}" open -a "/Applications/wgt VPN.app" || true
 fi
 
 exit 0

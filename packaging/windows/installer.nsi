@@ -15,6 +15,8 @@ Unicode true
 !define CLIENT_EXE "wgt-client.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\wgt"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
+; 界面登记登录自启时用的 Run 值名，与 cmd/wgt-gui/autostart.go 的 loginItemID 一致。
+!define GUI_LOGIN_ITEM "com.wgt.gui"
 
 ; 服务停止后等待隧道清理完成的时间（毫秒）。
 !define SERVICE_STOP_WAIT_MS 3000
@@ -71,8 +73,8 @@ Section "Install"
   nsExec::Exec 'sc.exe failure ${SERVICE_NAME} reset= 86400 actions= restart/5000/restart/5000/restart/5000'
   nsExec::ExecToLog 'sc.exe start ${SERVICE_NAME}'
 
-  ; 界面登录后自启，开始菜单快捷方式。
-  WriteRegStr HKLM "${RUN_KEY}" "${APP_NAME}" '"$INSTDIR\${GUI_EXE}"'
+  ; 登录自启改由界面按用户写 HKCU（设置里可关）；旧版写的是对所有用户生效的 HKLM，升级时删掉，否则会启动两次。
+  DeleteRegValue HKLM "${RUN_KEY}" "${APP_NAME}"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${GUI_EXE}"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -102,6 +104,8 @@ Section "Uninstall"
 
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
   DeleteRegValue HKLM "${RUN_KEY}" "${APP_NAME}"
+  ; 只能删掉执行卸载的用户自己的登录自启；其他用户留下的项指向已删除的程序，登录时会被跳过。
+  DeleteRegValue HKCU "${RUN_KEY}" "${GUI_LOGIN_ITEM}"
   DeleteRegKey HKLM "${UNINSTALL_KEY}"
 
   ; 删除配置会丢失私钥，默认保留，需要用户明确确认。

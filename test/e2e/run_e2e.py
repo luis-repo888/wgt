@@ -1009,6 +1009,14 @@ GUI_DISPLAY = ":97"
 GUI_SCREEN = "800x700x24"
 GUI_SETTLE_SECONDS = 4
 
+# 界面跟随系统语言时读的环境变量取值。
+GUI_LANG_ZH = "zh_CN.UTF-8"
+GUI_LANG_EN = "en_US.UTF-8"
+
+# Wails 在 Linux 上登记登录自启写的 XDG autostart 文件名（与 loginItemID 一致）。
+GUI_AUTOSTART_FILE = "autostart/com.wgt.gui.desktop"
+GUI_SETTINGS_FILE = "wgt/gui.json"
+
 
 @dataclass
 class GuiSession:
@@ -1019,7 +1027,12 @@ class GuiSession:
     xvfb: subprocess.Popen | None = None
     gui: subprocess.Popen | None = None
 
-    def start(self, dark: bool = False) -> None:
+    @property
+    def config_home(self) -> Path:
+        """界面的用户配置目录：隔离在工作目录里，不碰本机 root 的 ~/.config。"""
+        return self.ctx.workdir / "gui-home" / ".config"
+
+    def start(self, dark: bool = False, lang: str = GUI_LANG_ZH) -> None:
         if self.xvfb is None:
             self.xvfb = subprocess.Popen(
                 ["Xvfb", GUI_DISPLAY, "-screen", "0", GUI_SCREEN],
@@ -1030,6 +1043,11 @@ class GuiSession:
 
         env = client_env(self.ctx)
         env["DISPLAY"] = GUI_DISPLAY
+        env["HOME"] = str(self.config_home.parent)
+        env["XDG_CONFIG_HOME"] = str(self.config_home)
+        env["LANG"] = lang
+        for name in ("LANGUAGE", "LC_ALL", "LC_MESSAGES"):
+            env.pop(name, None)
         if dark:
             env["GTK_THEME"] = "Adwaita:dark"
 
@@ -1087,6 +1105,69 @@ def remove_all_servers(ctx: Context) -> None:
         client_cli(ctx, "remove", name)
 
 
+def check_gui_first_run(ctx: Context, session: GuiSession) -> None:
+    """第一次运行应按默认值登记登录自启，并写入设置文件。"""
+    autostart = session.config_home / GUI_AUTOSTART_FILE
+    settings = session.config_home / GUI_SETTINGS_FILE
+    ctx.record(
+        "gui: first run enables launch at login",
+        autostart.exists() and "-autostart" in autostart.read_text(),
+        str(autostart),
+    )
+    ctx.record(
+        "gui: first run writes settings",
+        settings.exists()
+        and json.loads(settings.read_text()).get("initialized") is True,
+    )
+
+
+def capture_gui_settings(ctx: Context, session: GuiSession) -> list[Path]:
+    """设置对话框：中文截图、关掉登录启动后的联动、键盘切到英文并保存，再按系统英文启动。"""
+    settings_file = session.config_home / GUI_SETTINGS_FILE
+
+    # 第一个 Tab 是右上角的设置按钮；对话框打开后焦点在“登录后启动”开关上。
+    session.press("Tab", "Return")
+    shots = [session.screenshot("9-settings")]
+
+    session.press("space", focus_main=False)
+    shots.append(session.screenshot("10-settings-launch-off"))
+    session.press("Escape", focus_main=False)
+    time.sleep(1)
+    ctx.record(
+        "gui: cancelling the dialog keeps launch at login",
+        (session.config_home / GUI_AUTOSTART_FILE).exists(),
+    )
+
+    # 重启界面再打开（取消后不应保存，焦点也回到初始位置），
+    # Tab 两次到语言下拉框，跟随系统 → 中文 → English，再 Tab 两次到保存。
+    session.stop_gui()
+    session.start()
+    session.press("Tab", "Return")
+    session.press(
+        "Tab", "Tab", "Down", "Down", "Tab", "Tab", "Return", focus_main=False
+    )
+    shots.append(session.screenshot("11-switched-to-english"))
+
+    stored = json.loads(settings_file.read_text())
+    autostart = session.config_home / GUI_AUTOSTART_FILE
+    ctx.record(
+        "gui: settings saved from the dialog",
+        stored.get("language") == "en" and autostart.exists(),
+        json.dumps(stored),
+    )
+
+    # 改回跟随系统，用英文系统语言启动，主窗口应是英文。
+    stored["language"] = "system"
+    settings_file.write_text(json.dumps(stored))
+    session.stop_gui()
+    session.start(lang=GUI_LANG_EN)
+    shots.append(session.screenshot("12-system-english"))
+    session.press("Tab", "Return")
+    shots.append(session.screenshot("13-settings-english"))
+    session.press("Escape", focus_main=False)
+    return shots
+
+
 def capture_gui_states(
     ctx: Context, client_config: Path, jp_config: Path, out_dir: Path
 ) -> None:
@@ -1099,6 +1180,7 @@ def capture_gui_states(
         remove_all_servers(ctx)
         session.start()
         shots = [session.screenshot("1-empty")]
+        check_gui_first_run(ctx, session)
 
         client_cli(ctx, "import", str(client_config))
         client_cli(ctx, "import", "-name", "jp", str(jp_config))
@@ -1113,8 +1195,8 @@ def capture_gui_states(
         run(["ping", "-c", "50", "-i", "0.02", TUNNEL_SERVER_IP], ns=CLIENT_NS)
         shots.append(session.screenshot("3-connected"))
 
-        # 键盘操作：Tab 到服务器下拉框，方向键选 jp，按钮应变成“切换到 jp”。
-        session.press("Tab", "Up")
+        # 键盘操作：Tab 经过设置按钮到服务器下拉框，方向键选 jp，按钮应变成“切换到 jp”。
+        session.press("Tab", "Tab", "Up")
         shots.append(session.screenshot("4-switch-target"))
 
         # Tab 到删除按钮，回车打开删除确认框。
@@ -1146,6 +1228,10 @@ def capture_gui_states(
         client_cli(ctx, "connect", DOMAIN)
         session.start(dark=True)
         shots.append(session.screenshot("8-connected-dark"))
+
+        session.stop_gui()
+        session.start()
+        shots.extend(capture_gui_settings(ctx, session))
     finally:
         session.stop()
 
