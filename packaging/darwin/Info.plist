@@ -14,8 +14,9 @@
     <string>__VERSION__</string>
     <key>CFBundleVersion</key>
     <string>__VERSION__</string>
+    <!-- 由 build-pkg.sh 替换，与编译时的最低系统版本保持一致。 -->
     <key>LSMinimumSystemVersion</key>
-    <string>11.0</string>
+    <string>__MIN_MACOS__</string>
     <!-- 只在菜单栏显示，不出现在 Dock。 -->
     <key>LSUIElement</key>
     <true/>

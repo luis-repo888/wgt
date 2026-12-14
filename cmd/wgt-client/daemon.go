@@ -326,6 +326,7 @@ func (d *daemon) status() ipc.Status {
 	status := ipc.Status{
 		State:     ipc.StateDisconnected,
 		HasConfig: fileExists(d.configPath),
+		Version:   version,
 	}
 
 	if d.lastErr != nil {

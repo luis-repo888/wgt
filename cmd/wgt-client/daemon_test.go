@@ -3,6 +3,7 @@ package main
 import (
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -58,5 +59,19 @@ func TestURLPort(t *testing.T) {
 		if err != nil || got != want {
 			t.Errorf("urlPort(%s) = %d, %v; want %d", raw, got, err, want)
 		}
+	}
+}
+
+func TestStatusReportsVersionWithoutConfig(t *testing.T) {
+	d := newDaemon(filepath.Join(t.TempDir(), "client.json"))
+
+	status := d.status()
+
+	if status.Version != version {
+		t.Errorf("Version = %q, want %q", status.Version, version)
+	}
+
+	if status.HasConfig {
+		t.Error("HasConfig = true for a missing config file")
 	}
 }

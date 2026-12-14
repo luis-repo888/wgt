@@ -54,6 +54,16 @@ func (t *tray) start() {
 	})
 	menu.AddSeparator()
 
+	if supportsDiagnostics() {
+		menu.Add("打开日志").OnClick(func(*application.Context) {
+			if err := openLogs(); err != nil {
+				slog.Warn("open logs failed", "error", err)
+			}
+		})
+	}
+	menu.Add("版本 " + version).SetEnabled(false)
+	menu.AddSeparator()
+
 	menu.Add("退出界面").OnClick(func(*application.Context) {
 		t.app.Quit()
 	})

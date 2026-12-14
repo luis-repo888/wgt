@@ -7,6 +7,10 @@ REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 readonly REPO_ROOT
 readonly PKG_ID="com.wgt.vpn"
 readonly APP_NAME="wgt VPN.app"
+# MACOS_MIN_VERSION 不能低于 Go 工具链支持的最低版本（Go 1.27 为 13.0）；
+# 同时用于 cgo 编译参数和 Info.plist，避免两处不一致。
+readonly MACOS_MIN_VERSION="13.0"
+readonly UNINSTALL_DIR="usr/local/share/wgt"
 
 # 全局变量：EXIT trap 在 main 返回后才执行，局部变量那时已不可见。
 work_dir=""
@@ -15,9 +19,13 @@ build_binaries() {
     local out_dir="$1"
     local version="$2"
     local ldflags="-s -w -X main.version=${version}"
+    local min_version_flag="-mmacosx-version-min=${MACOS_MIN_VERSION}"
 
     # 在 Mac 上用默认的 cgo 后端构建 GUI，这是 Wails 官方支持的方式。
-    GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 go build -trimpath -ldflags "${ldflags}" \
+    # 不指定最低版本时 clang 按本机系统版本编译，GUI 在旧系统上可能无法运行。
+    GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 \
+        CGO_CFLAGS="-O2 -g ${min_version_flag}" CGO_LDFLAGS="-O2 -g ${min_version_flag}" \
+        go build -trimpath -ldflags "${ldflags}" \
         -o "${out_dir}/wgt-gui" "${REPO_ROOT}/cmd/wgt-gui"
     GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "${ldflags}" \
         -o "${out_dir}/wgt-client" "${REPO_ROOT}/cmd/wgt-client"
@@ -29,12 +37,14 @@ assemble_root() {
     local version="$3"
     local app="${root}/Applications/${APP_NAME}"
 
-    mkdir -p "${app}/Contents/MacOS" "${root}/usr/local/bin" \
+    mkdir -p "${app}/Contents/MacOS" "${root}/usr/local/bin" "${root}/${UNINSTALL_DIR}" \
         "${root}/Library/LaunchDaemons" "${root}/Library/LaunchAgents"
 
     cp "${bin_dir}/wgt-gui" "${app}/Contents/MacOS/wgt-gui"
-    sed "s/__VERSION__/${version}/g" "${REPO_ROOT}/packaging/darwin/Info.plist" >"${app}/Contents/Info.plist"
+    sed -e "s/__VERSION__/${version}/g" -e "s/__MIN_MACOS__/${MACOS_MIN_VERSION}/g" \
+        "${REPO_ROOT}/packaging/darwin/Info.plist" >"${app}/Contents/Info.plist"
     install -m 755 "${bin_dir}/wgt-client" "${root}/usr/local/bin/wgt-client"
+    install -m 755 "${REPO_ROOT}/packaging/darwin/uninstall.sh" "${root}/${UNINSTALL_DIR}/uninstall.sh"
     install -m 644 "${REPO_ROOT}/packaging/darwin/com.wgt.client.plist" "${root}/Library/LaunchDaemons/"
     install -m 644 "${REPO_ROOT}/packaging/darwin/com.wgt.gui.plist" "${root}/Library/LaunchAgents/"
 }

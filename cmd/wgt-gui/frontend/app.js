@@ -29,6 +29,8 @@ const elements = {
   message: document.getElementById("tunnel-message"),
   toggleButton: document.getElementById("toggle-button"),
   reimportButton: document.getElementById("reimport-button"),
+  exportButton: document.getElementById("export-button"),
+  versionText: document.getElementById("version-text"),
   configInput: document.getElementById("config-input"),
   confirmDialog: document.getElementById("confirm-dialog"),
   toast: document.getElementById("toast"),
@@ -37,6 +39,9 @@ const elements = {
 // 当前状态和是否有操作在进行中；操作进行时轮询结果不覆盖按钮状态。
 let lastStatus = null;
 let pendingAction = null;
+
+// 界面自身的版本，启动时读取一次；服务版本随每次状态查询更新。
+let guiVersion = null;
 
 function callService(method, ...args) {
   return Call.ByName(`${SERVICE}.${method}`, ...args);
@@ -122,7 +127,24 @@ function showToast(text) {
   }, TOAST_DURATION_MS);
 }
 
+// renderVersion 显示界面和服务的版本；两者都已知且不同时提示重新安装（多半是升级没装完整）。
+function renderVersion(daemonVersion) {
+  if (!guiVersion) {
+    return;
+  }
+
+  const isMismatch = Boolean(daemonVersion) && daemonVersion !== guiVersion;
+  let text = `界面 ${guiVersion} · 服务 ${daemonVersion || "—"}`;
+  if (isMismatch) {
+    text += "（版本不一致，请重新安装）";
+  }
+
+  elements.versionText.textContent = text;
+  elements.versionText.dataset.tone = isMismatch ? "warning" : "";
+}
+
 function renderUnavailable(message) {
+  renderVersion(null);
   setPill("unavailable");
   showView(elements.viewUnavailable);
   elements.unavailableDetail.textContent = message;
@@ -131,6 +153,7 @@ function renderUnavailable(message) {
 
 function renderStatus(status) {
   lastStatus = status;
+  renderVersion(status.version);
 
   if (!status.has_config) {
     setPill("disconnected");
@@ -255,7 +278,38 @@ async function onConfigSelected() {
   }
 }
 
+async function loadAppInfo() {
+  try {
+    const info = await callService("AppInfo");
+    guiVersion = info.version;
+    elements.exportButton.hidden = !info.supports_diagnostics;
+    renderVersion(lastStatus?.version);
+  } catch (error) {
+    elements.versionText.textContent = `读取版本失败：${errorText(error)}`;
+  }
+}
+
+// onExport 弹出保存对话框导出诊断包；用户取消时后端返回空路径，不提示。
+async function onExport() {
+  const label = elements.exportButton.textContent;
+  elements.exportButton.disabled = true;
+  elements.exportButton.textContent = "正在导出…";
+
+  try {
+    const path = await callService("ExportDiagnostics");
+    if (path) {
+      showToast(`诊断包已保存：${path.split("/").pop()}`);
+    }
+  } catch (error) {
+    showToast(`导出失败：${errorText(error)}`);
+  } finally {
+    elements.exportButton.disabled = false;
+    elements.exportButton.textContent = label;
+  }
+}
+
 elements.toggleButton.addEventListener("click", onToggle);
+elements.exportButton.addEventListener("click", onExport);
 elements.retryButton.addEventListener("click", () => {
   setPill("loading");
   showView(elements.viewLoading);
@@ -266,6 +320,7 @@ for (const button of document.querySelectorAll(".import-button")) {
 }
 elements.configInput.addEventListener("change", onConfigSelected);
 
+loadAppInfo();
 refresh();
 setInterval(() => {
   if (!pendingAction) {

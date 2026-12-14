@@ -59,6 +59,9 @@ type Status struct {
 	RxBytes       uint64    `json:"rx_bytes"`
 	TxBytes       uint64    `json:"tx_bytes"`
 	LastHandshake time.Time `json:"last_handshake"`
+
+	// Version 是守护进程的版本，GUI 用它提示界面与服务版本不一致；旧版守护进程不返回此字段。
+	Version string `json:"version,omitempty"`
 }
 
 // Response 是控制请求的响应；Error 非空表示命令失败。

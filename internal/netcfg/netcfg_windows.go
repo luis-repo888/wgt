@@ -32,7 +32,7 @@ func applyWindows(settings Settings, undo *undoStack) error {
 	luid := winipcfg.LUID(settings.InterfaceLUID)
 
 	// 排除路由必须在加默认路由之前查询，否则查到的会是隧道自己。
-	for _, serverAddr := range settings.ServerAddrs {
+	for _, serverAddr := range serversNeedingExclusion(settings.ServerAddrs, settings.Routes) {
 		if err := addWindowsExclusionRoute(luid, serverAddr, undo); err != nil {
 			return err
 		}

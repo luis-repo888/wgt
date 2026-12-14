@@ -7,21 +7,31 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"log/slog"
 	"os"
 	"time"
 
 	"wgt/internal/ipc"
+	"wgt/internal/logfile"
 )
 
-const cliTimeout = 90 * time.Second
+const (
+	cliTimeout = 90 * time.Second
 
-var errUsage = errors.New("usage: wgt-client version | run [-config path] [-connect] | connect | disconnect | status | import <file>")
+	// maxLogBytes 是 -log 日志文件的轮转阈值，磁盘占用上限约为它的两倍。
+	maxLogBytes = 10 << 20
+)
+
+var errUsage = errors.New("usage: wgt-client version | run [-config path] [-connect] [-log path] | connect | disconnect | status | import <file>")
 
 // serviceOptions 是 run 子命令的参数。
 type serviceOptions struct {
 	configPath     string
 	connectOnStart bool
+
+	// logPath 为空时日志写 stderr，交给 systemd / launchd 收集。
+	logPath string
 }
 
 // version 由构建时的 -ldflags "-X main.version=..." 写入。
@@ -48,6 +58,9 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
+		if err := redirectLogToFile(options.logPath); err != nil {
+			return err
+		}
 		return runService(options)
 	case "connect":
 		return callDaemon(ipc.Request{Command: ipc.CommandConnect})
@@ -66,6 +79,7 @@ func parseServiceOptions(args []string) (serviceOptions, error) {
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
 	configPathFlag := flags.String("config", configPath, "client config file")
 	connectOnStart := flags.Bool("connect", false, "connect immediately when the service starts")
+	logPath := flags.String("log", "", "write logs to this file with size-based rotation")
 	if err := flags.Parse(args); err != nil {
 		return serviceOptions{}, err
 	}
@@ -73,7 +87,23 @@ func parseServiceOptions(args []string) (serviceOptions, error) {
 	return serviceOptions{
 		configPath:     *configPathFlag,
 		connectOnStart: *connectOnStart,
+		logPath:        *logPath,
 	}, nil
+}
+
+// redirectLogToFile 把 log 和 slog 的默认输出切到可轮转的日志文件；path 为空时保持 stderr。
+func redirectLogToFile(path string) error {
+	if path == "" {
+		return nil
+	}
+
+	writer, err := logfile.Open(path, maxLogBytes)
+	if err != nil {
+		return fmt.Errorf("open log file: %w", err)
+	}
+
+	log.SetOutput(writer)
+	return nil
 }
 
 // serveDaemon 是各平台服务入口共用的主体：监听 IPC、运行 watchdog，直到 ctx 结束后清理隧道。

@@ -61,7 +61,12 @@
     </section>
 
     <footer class="app-footer">
-      <button id="reimport-button" class="button button-link import-button" type="button" hidden>导入新配置</button>
+      <div class="footer-actions">
+        <button id="reimport-button" class="button button-link import-button" type="button" hidden>导入新配置</button>
+        <!-- 服务异常时最需要诊断包，所以不随连接状态隐藏，只看平台是否支持 -->
+        <button id="export-button" class="button button-link" type="button" hidden>导出诊断包</button>
+      </div>
+      <p id="version-text" class="version-text"></p>
     </footer>
   </main>
 

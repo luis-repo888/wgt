@@ -1,4 +1,11 @@
 #!/bin/sh
 # 升级前先卸载旧的 launchd 任务，守护进程退出时会还原路由和 DNS。
+# 界面也要停掉，否则 postinstall 注册时发现已加载会失败，升级后仍在运行旧版界面。
 launchctl bootout system/com.wgt.client 2>/dev/null || true
+
+console_user="$(stat -f %Su /dev/console)"
+if [ -n "${console_user}" ] && [ "${console_user}" != "root" ]; then
+    launchctl bootout "gui/$(id -u "${console_user}")/com.wgt.gui" 2>/dev/null || true
+fi
+
 exit 0

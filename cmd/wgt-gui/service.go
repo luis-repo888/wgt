@@ -6,7 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"wgt/internal/ipc"
 )
@@ -15,7 +20,16 @@ const (
 	// quickCallTimeout 用于查询状态等轻量请求；connect 需要建网卡、拨号，单独给更长时间。
 	quickCallTimeout   = 5 * time.Second
 	connectCallTimeout = 60 * time.Second
+
+	diagnosticsDefaultDir = "Desktop"
+	diagnosticsFileMode   = 0o600
 )
+
+// AppInfo 是界面自身的信息，前端启动时读取一次。
+type AppInfo struct {
+	Version             string `json:"version"`
+	SupportsDiagnostics bool   `json:"supports_diagnostics"`
+}
 
 // VPNService 的导出方法由 Wails 绑定给前端，前端用 "main.VPNService.<方法名>" 调用。
 // 所有方法只是转发给守护进程，GUI 本身不持有任何隧道状态。
@@ -46,6 +60,62 @@ func (s *VPNService) ImportConfig(content string) (ipc.Status, error) {
 		Command: ipc.CommandImportConfig,
 		Config:  json.RawMessage(content),
 	}, quickCallTimeout)
+}
+
+// AppInfo 返回界面版本和当前平台是否支持导出诊断包。
+func (s *VPNService) AppInfo() AppInfo {
+	return AppInfo{Version: version, SupportsDiagnostics: supportsDiagnostics()}
+}
+
+// ExportDiagnostics 让用户选择保存位置，生成脱敏后的诊断包并在访达中选中；用户取消时返回空路径。
+// 用系统保存对话框而不是直接写桌面：直接写会触发 macOS 的文件夹访问授权提示。
+func (s *VPNService) ExportDiagnostics() (string, error) {
+	if !supportsDiagnostics() {
+		return "", errors.ErrUnsupported
+	}
+
+	dialog := application.Get().Dialog.SaveFile().
+		SetFilename(diagnosticsFileName(time.Now())).
+		CanCreateDirectories(true)
+	if home, err := os.UserHomeDir(); err == nil {
+		dialog.SetDirectory(filepath.Join(home, diagnosticsDefaultDir))
+	}
+
+	path, err := dialog.PromptForSingleSelection()
+	if err != nil || path == "" {
+		return "", err
+	}
+
+	status, statusErr := s.Status()
+	files := []diagnosticFile{{name: "status.txt", content: formatStatus(version, status, statusErr)}}
+	files = append(files, collectDiagnostics()...)
+
+	if err := saveDiagnosticsZip(path, files); err != nil {
+		return "", err
+	}
+
+	if err := revealInFinder(path); err != nil {
+		slog.Warn("reveal diagnostics in finder failed", "error", err)
+	}
+
+	return path, nil
+}
+
+// saveDiagnosticsZip 写入失败时删除不完整的文件，避免用户发出一个打不开的压缩包。
+func saveDiagnosticsZip(path string, files []diagnosticFile) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, diagnosticsFileMode)
+	if err != nil {
+		return err
+	}
+
+	writeErr := writeDiagnosticsZip(file, files, time.Now())
+	closeErr := file.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		os.Remove(path)
+		return err
+	}
+
+	return nil
 }
 
 // callDaemon 守护进程返回的业务错误也转成 error，前端统一在 catch 里展示。

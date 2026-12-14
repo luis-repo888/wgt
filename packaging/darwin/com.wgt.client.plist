@@ -9,12 +9,15 @@
     <array>
         <string>/usr/local/bin/wgt-client</string>
         <string>run</string>
+        <string>-log</string>
+        <string>/var/log/wgt-client.log</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
     <true/>
+    <!-- 正常日志由进程自己写入并轮转（-log），这里只接 panic 等 stderr 输出。 -->
     <key>StandardErrorPath</key>
-    <string>/var/log/wgt-client.log</string>
+    <string>/var/log/wgt-client.stderr.log</string>
 </dict>
 </plist>

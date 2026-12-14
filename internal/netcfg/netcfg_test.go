@@ -35,6 +35,30 @@ func TestHasDefaultRoute(t *testing.T) {
 	}
 }
 
+func TestServersNeedingExclusion(t *testing.T) {
+	server := netip.MustParseAddr("203.0.113.10")
+
+	tests := []struct {
+		name   string
+		routes []netip.Prefix
+		want   []netip.Addr
+	}{
+		{"split tunnel", prefixes("10.66.0.0/24"), nil},
+		{"full tunnel", prefixes("10.66.0.0/24", "0.0.0.0/0"), []netip.Addr{server}},
+		{"route covers server", prefixes("203.0.113.0/24"), []netip.Addr{server}},
+		{"ipv6 default only", prefixes("::/0"), nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := serversNeedingExclusion([]netip.Addr{server}, tt.routes)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("serversNeedingExclusion() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestUndoStackRunsInReverseAndCollectsErrors(t *testing.T) {
 	var order []int
 	undo := &undoStack{}

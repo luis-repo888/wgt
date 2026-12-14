@@ -66,6 +66,8 @@ systemctl reload wgt-server
 | Windows | 运行 `wgt-setup-*.exe` | 托盘图标 → 打开主窗口 → 导入配置 → 连接 |
 | macOS Intel | 安装 `wgt-*.pkg` | 菜单栏图标 → 打开主窗口 → 导入配置 → 连接 |
 
+macOS 需要 13（Ventura）及以上。日志在 `/var/log/wgt-client.log`（守护进程）和 `~/Library/Logs/wgt-gui.log`（菜单栏界面），满 10 MB 自动轮转。卸载：`sudo /usr/local/share/wgt/uninstall.sh`，加 `--purge` 同时删除配置和私钥。
+
 命令行（所有平台）：`wgt-client import <file> | connect | disconnect | status | version`。Linux 下普通用户加入 `wgt` 组后，不用 sudo 也能执行这些命令。
 
 连接时会自动设置：
