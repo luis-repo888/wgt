@@ -994,6 +994,18 @@ def main() -> int:
         "--clean-only", action="store_true", help="only measure the clean-link scenario"
     )
     parser.add_argument(
+        "--scenario",
+        action="append",
+        choices=[label for label, _ in PERF_SCENARIOS],
+        help="only measure this scenario (repeatable)",
+    )
+    parser.add_argument(
+        "--perf-repeat",
+        type=int,
+        default=1,
+        help="measure each selected scenario this many times; single runs are noisy under loss",
+    )
+    parser.add_argument(
         "--gui-screenshots",
         type=Path,
         help="run wgt-gui-test under Xvfb and save screenshots of each state to this directory",
@@ -1051,8 +1063,15 @@ def main() -> int:
             client_cli(ctx, "connect")
             wait_until(lambda: can_ping(CLIENT_NS, TUNNEL_SERVER_IP), CONNECT_TIMEOUT)
             setup_baseline_wireguard(ctx)
-            scenarios = PERF_SCENARIOS[:1] if args.clean_only else PERF_SCENARIOS
-            run_perf(ctx, scenarios)
+            if args.clean_only:
+                scenarios = PERF_SCENARIOS[:1]
+            elif args.scenario:
+                scenarios = [
+                    item for item in PERF_SCENARIOS if item[0] in args.scenario
+                ]
+            else:
+                scenarios = PERF_SCENARIOS
+            run_perf(ctx, scenarios * args.perf_repeat)
     except (
         RuntimeError,
         OSError,

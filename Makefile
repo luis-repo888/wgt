@@ -34,7 +34,7 @@ build-darwin:
 
 # Linux 下的 GUI 只用于界面测试（Xvfb 截图），不发布。
 build-gui-test:
-	CGO_ENABLED=0 go build -tags guitest,purego,gtk3 -o $(BIN)/linux-amd64/wgt-gui-test ./cmd/wgt-gui
+	CGO_ENABLED=0 go build -tags guitest,purego,gtk3 -ldflags "$(LDFLAGS)" -o $(BIN)/linux-amd64/wgt-gui-test ./cmd/wgt-gui
 
 package: package-linux package-windows
 
