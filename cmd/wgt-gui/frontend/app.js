@@ -22,6 +22,8 @@ const elements = {
   viewTunnel: document.getElementById("view-tunnel"),
   unavailableDetail: document.getElementById("unavailable-detail"),
   retryButton: document.getElementById("retry-button"),
+  serverSelect: document.getElementById("server-select"),
+  removeButton: document.getElementById("remove-button"),
   server: document.getElementById("detail-server"),
   address: document.getElementById("detail-address"),
   traffic: document.getElementById("detail-traffic"),
@@ -32,13 +34,23 @@ const elements = {
   exportButton: document.getElementById("export-button"),
   versionText: document.getElementById("version-text"),
   configInput: document.getElementById("config-input"),
-  confirmDialog: document.getElementById("confirm-dialog"),
+  importDialog: document.getElementById("import-dialog"),
+  importName: document.getElementById("import-name"),
+  importHint: document.getElementById("import-hint"),
+  importConfirm: document.getElementById("import-confirm"),
+  removeDialog: document.getElementById("remove-dialog"),
+  removeText: document.getElementById("remove-text"),
   toast: document.getElementById("toast"),
 };
 
 // 当前状态和是否有操作在进行中；操作进行时轮询结果不覆盖按钮状态。
 let lastStatus = null;
 let pendingAction = null;
+
+// 下拉框里选中的服务器；轮询不改它，只在它被删掉或还没选过时跟随守护进程的默认服务器。
+let selectedServer = null;
+
+const IMPORT_HINT = "只能用字母、数字和 . _ -，例如 sg、jp。";
 
 // 界面自身的版本，启动时读取一次；服务版本随每次状态查询更新。
 let guiVersion = null;
@@ -61,7 +73,10 @@ const FRIENDLY_ERRORS = [
   ["no such host", "无法解析服务器域名，请检查网络"],
   ["connection refused", "服务器拒绝连接"],
   ["i/o timeout", "连接服务器超时，请检查网络"],
-  ["no client config", "还没有导入配置"],
+  ["no server imported", "还没有导入服务器"],
+  ["several servers imported", "请先在主窗口选择要连接的服务器"],
+  ["server not found", "服务器不存在，可能已被删除"],
+  ["invalid server name", "名称只能用字母、数字和 . _ -"],
 ];
 
 function friendlyError(message) {
@@ -151,11 +166,48 @@ function renderUnavailable(message) {
   elements.reimportButton.hidden = true;
 }
 
+function isActiveState(state) {
+  return state === "connected" || state === "connecting";
+}
+
+function hostOf(url) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "—";
+  }
+}
+
+// renderServers 同步下拉框选项；列表没变时不重建，避免打断用户正在进行的选择。
+function renderServers(status) {
+  const servers = status.servers ?? [];
+  const names = servers.map((server) => server.name);
+  if (!names.includes(selectedServer)) {
+    selectedServer = status.server || names[0] || null;
+  }
+
+  const signature = JSON.stringify(servers);
+  if (elements.serverSelect.dataset.signature !== signature) {
+    elements.serverSelect.replaceChildren(
+      ...servers.map((server) => {
+        const option = document.createElement("option");
+        option.value = server.name;
+        option.textContent = server.error ? `${server.name}（配置无效）` : server.name;
+        return option;
+      }),
+    );
+    elements.serverSelect.dataset.signature = signature;
+  }
+
+  elements.serverSelect.value = selectedServer ?? "";
+}
+
 function renderStatus(status) {
   lastStatus = status;
   renderVersion(status.version);
 
   if (!status.has_config) {
+    selectedServer = null;
     setPill("disconnected");
     showView(elements.viewEmpty);
     elements.reimportButton.hidden = true;
@@ -164,18 +216,25 @@ function renderStatus(status) {
 
   showView(elements.viewTunnel);
   elements.reimportButton.hidden = false;
+  renderServers(status);
 
-  const isActive = status.state === "connected" || status.state === "connecting";
-  elements.server.textContent = status.server_url ? new URL(status.server_url).host : "—";
-  elements.address.textContent = status.addresses?.join(", ") || "—";
-  elements.traffic.textContent = isActive ? `${formatBytes(status.rx_bytes)} / ${formatBytes(status.tx_bytes)}` : "—";
-  elements.handshake.textContent = formatHandshake(status.last_handshake);
+  // 地址、流量、握手只属于守护进程当前（或默认）的那台；选了别的服务器时只显示它的域名。
+  const isActive = isActiveState(status.state);
+  const isSelectedCurrent = selectedServer === status.server;
+  const selected = status.servers?.find((server) => server.name === selectedServer);
+  elements.server.textContent = selected?.server_url ? hostOf(selected.server_url) : "—";
+  elements.address.textContent = (isSelectedCurrent && status.addresses?.join(", ")) || "—";
+  elements.traffic.textContent =
+    isSelectedCurrent && isActive ? `${formatBytes(status.rx_bytes)} / ${formatBytes(status.tx_bytes)}` : "—";
+  elements.handshake.textContent = isSelectedCurrent ? formatHandshake(status.last_handshake) : "—";
 
   if (pendingAction) {
     return;
   }
 
   setPill(status.state);
+  elements.serverSelect.disabled = false;
+  elements.removeButton.disabled = !selectedServer;
 
   // 连接中时的错误是“正在重试”的提示，用警告色；失败状态用错误色。
   if (status.state === "connecting") {
@@ -186,9 +245,14 @@ function renderStatus(status) {
     showMessage("");
   }
 
-  elements.toggleButton.disabled = false;
-  elements.toggleButton.textContent = isActive ? "断开" : status.state === "error" ? "重试连接" : "连接";
-  elements.toggleButton.dataset.variant = isActive ? "disconnect" : "connect";
+  elements.toggleButton.disabled = !selectedServer || Boolean(selected?.error);
+  if (isActive && isSelectedCurrent) {
+    elements.toggleButton.textContent = "断开";
+    elements.toggleButton.dataset.variant = "disconnect";
+  } else {
+    elements.toggleButton.textContent = isActive ? `切换到 ${selectedServer}` : status.state === "error" ? "重试连接" : "连接";
+    elements.toggleButton.dataset.variant = "connect";
+  }
 }
 
 async function refresh() {
@@ -209,6 +273,8 @@ async function refresh() {
 async function runAction(label, action) {
   pendingAction = label;
   elements.toggleButton.disabled = true;
+  elements.serverSelect.disabled = true;
+  elements.removeButton.disabled = true;
   elements.toggleButton.textContent = label;
   setPill("connecting");
   showMessage("");
@@ -232,33 +298,65 @@ async function runAction(label, action) {
   await refresh();
 }
 
+// onToggle 断开正在使用的服务器，或者连接（切换到）下拉框选中的服务器。
 function onToggle() {
-  const isActive = lastStatus && (lastStatus.state === "connected" || lastStatus.state === "connecting");
-  if (isActive) {
+  const isActive = lastStatus && isActiveState(lastStatus.state);
+  if (isActive && selectedServer === lastStatus.server) {
     runAction("正在断开…", () => callService("Disconnect"));
   } else {
-    runAction("正在连接…", () => callService("Connect"));
+    const name = selectedServer;
+    runAction("正在连接…", () => callService("Connect", name));
   }
 }
 
-function confirmReplace() {
+function onServerSelected() {
+  selectedServer = elements.serverSelect.value;
+  if (lastStatus) {
+    renderStatus(lastStatus);
+  }
+}
+
+// openDialog 打开模态框，关闭时返回用户点的按钮值。
+function openDialog(dialog) {
   return new Promise((resolve) => {
-    elements.confirmDialog.returnValue = "";
-    elements.confirmDialog.addEventListener(
-      "close",
-      () => resolve(elements.confirmDialog.returnValue === "confirm"),
-      { once: true },
-    );
-    elements.confirmDialog.showModal();
+    dialog.returnValue = "";
+    dialog.addEventListener("close", () => resolve(dialog.returnValue), { once: true });
+    dialog.showModal();
   });
 }
 
-async function onImportClicked() {
-  if (lastStatus?.has_config && !(await confirmReplace())) {
-    return;
-  }
+function onImportClicked() {
   elements.configInput.value = "";
   elements.configInput.click();
+}
+
+// defaultImportName 用配置里的域名作为默认名称，和命令行导入的规则一致；文件无法解析时留空让用户填。
+function defaultImportName(content) {
+  try {
+    return new URL(JSON.parse(content).transport.url).hostname;
+  } catch {
+    return "";
+  }
+}
+
+// updateImportHint 名称与已有服务器重名时提示会覆盖，并把按钮改成危险色。
+function updateImportHint() {
+  const name = elements.importName.value.trim();
+  const exists = lastStatus?.servers?.some((server) => server.name === name) ?? false;
+  const inUse = exists && name === lastStatus?.server && isActiveState(lastStatus?.state);
+
+  let hint = IMPORT_HINT;
+  if (inUse) {
+    hint = `已有同名服务器「${name}」且正在使用，覆盖后下次连接时生效。`;
+  } else if (exists) {
+    hint = `已有同名服务器「${name}」，添加后会覆盖它。`;
+  }
+
+  elements.importHint.textContent = hint;
+  elements.importHint.dataset.tone = exists ? "warning" : "";
+  elements.importConfirm.textContent = exists ? "覆盖" : "添加";
+  elements.importConfirm.classList.toggle("button-danger", exists);
+  elements.importConfirm.classList.toggle("button-primary", !exists);
 }
 
 async function onConfigSelected() {
@@ -267,14 +365,48 @@ async function onConfigSelected() {
     return;
   }
 
+  const content = await file.text();
+  elements.importName.value = defaultImportName(content);
+  updateImportHint();
+
+  if ((await openDialog(elements.importDialog)) !== "confirm") {
+    return;
+  }
+
+  const name = elements.importName.value.trim();
   try {
-    if (lastStatus && (lastStatus.state === "connected" || lastStatus.state === "connecting")) {
-      await callService("Disconnect");
-    }
-    renderStatus(await callService("ImportConfig", await file.text()));
-    showToast("配置已导入，可以连接了");
+    renderStatus(await callService("ImportConfig", content, name));
+    selectedServer = name;
+    renderStatus(lastStatus);
+    showToast(`已添加服务器「${name}」，可以连接了`);
   } catch (error) {
     showToast(`导入失败：${friendlyError(errorText(error))}`);
+  }
+}
+
+async function onRemoveClicked() {
+  const name = selectedServer;
+  if (!name) {
+    return;
+  }
+
+  let text = `将删除「${name}」的配置，之后需要重新导入才能连接。`;
+  if (name === lastStatus?.server && isActiveState(lastStatus?.state)) {
+    text += "当前正在连接，会先断开。";
+  }
+  elements.removeText.textContent = text;
+
+  if ((await openDialog(elements.removeDialog)) !== "confirm") {
+    return;
+  }
+
+  try {
+    selectedServer = null;
+    renderStatus(await callService("RemoveServer", name));
+    showToast(`已删除服务器「${name}」`);
+  } catch (error) {
+    showToast(`删除失败：${friendlyError(errorText(error))}`);
+    await refresh();
   }
 }
 
@@ -309,6 +441,9 @@ async function onExport() {
 }
 
 elements.toggleButton.addEventListener("click", onToggle);
+elements.serverSelect.addEventListener("change", onServerSelected);
+elements.removeButton.addEventListener("click", onRemoveClicked);
+elements.importName.addEventListener("input", updateImportHint);
 elements.exportButton.addEventListener("click", onExport);
 elements.retryButton.addEventListener("click", () => {
   setPill("loading");

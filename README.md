@@ -49,14 +49,29 @@ apt install ./wgt-server_0.1.0_amd64.deb
 #    环境变量：WGT_BACKEND_ADDR 指定 wgt-server 监听的回环地址（默认 127.0.0.1:18080）；
 #              WGT_SKIP_BBR=1 不修改本机 TCP 拥塞控制
 
-# 3. 添加用户：生成客户端配置文件，并输出需要追加到 wg0.conf 的 [Peer] 段
-wgt-server add-peer -address 10.66.0.2/32 -out alice.json alice
-#    按提示把 [Peer] 段追加到 /etc/wireguard/wg0.conf，然后应用（不会断开已有用户）：
-wg syncconf wg0 <(wg-quick strip wg0)
-systemctl reload wgt-server
+# 3. 添加用户：自动分配隧道地址，生成客户端配置 alice.json，立即生效
+wgt-server user add alice
 ```
 
 `alice.json` 里有用户的私钥，需要通过安全渠道发给用户。`setup-server.sh` 可以重复执行，不会覆盖已有的密钥和配置。
+
+### 用户管理
+
+`/etc/wgt/server.json` 是用户的唯一来源：wgt-server 按它管理 wg0 的 peer 和限速规则，`/etc/wireguard/wg0.conf` 里只保留 `[Interface]`。下面的命令需要 root，改完立即生效，不影响其他在线用户。
+
+```bash
+wgt-server user add [-limit 20] [-address 10.66.0.9/32] [-out bob.json] bob   # 新增
+wgt-server user del bob          # 删除：peer 被移除，在线连接立即断开，旧配置失效
+wgt-server user limit bob 20     # 单用户限速 20 Mbit/s（上下行各自）；0 = 不限；default = 用全局默认
+wgt-server user list             # 地址、限额、在线连接数、本次启动以来的流量
+wgt-server top                   # 每秒刷新每个在线用户的实时上下行速率，Ctrl+C 退出
+```
+
+全局默认限额是 `server.json` 里的 `default_limit_mbps`（0 = 不限），改完执行 `wgt-server sync` 生效（不断开在线用户）。
+
+限速用 Linux tc 实现：下行在 wg0 出方向、上行通过 IFB 网卡（`wg0-ifb`），每个用户按隧道 IP 一个 HTB 分类，下面接 fq_codel。和在程序里丢包限速相比，满载时同一用户的其他连接延迟基本不变。
+
+**从 0.1.x 升级**：旧版的 peer 写在 wg0.conf 里，安装新版后执行一次 `wgt-server user migrate`。它会按 `[Peer]` 段里的 `# <用户名>` 注释把公钥、地址导入 server.json，备份 wg0.conf 后删掉其中的 `[Peer]` 段；已发出的客户端配置不受影响。
 
 ## 客户端
 
@@ -68,7 +83,19 @@ systemctl reload wgt-server
 
 macOS 需要 13（Ventura）及以上。日志在 `/var/log/wgt-client.log`（守护进程）和 `~/Library/Logs/wgt-gui.log`（菜单栏界面），满 10 MB 自动轮转。卸载：`sudo /usr/local/share/wgt/uninstall.sh`，加 `--purge` 同时删除配置和私钥。
 
-命令行（所有平台）：`wgt-client import <file> | connect | disconnect | status | version`。Linux 下普通用户加入 `wgt` 组后，不用 sudo 也能执行这些命令。
+客户端可以导入多台服务器（比如新加坡一台、日本一台），同一时间只连一台，可以随时切换；界面里用下拉框选择，切换时自动断开当前连接。
+
+命令行（所有平台）：
+
+```bash
+wgt-client import [-name sg] alice.json   # 导入一台服务器，名称默认取配置里的域名；同名覆盖
+wgt-client list                           # 列出已导入的服务器，* 是当前（或下次默认连接）的那台
+wgt-client connect [sg]                   # 连接指定服务器，不带名称时连上次那台
+wgt-client disconnect | status | version
+wgt-client remove sg                      # 删除一台服务器
+```
+
+Linux 下普通用户加入 `wgt` 组后，不用 sudo 也能执行这些命令。旧版的 `client.json` 会在服务启动时自动迁移为以域名命名的服务器，原文件改名为 `client.json.migrated` 保留。
 
 连接时会自动设置：
 - 隧道地址；
@@ -80,7 +107,7 @@ macOS 需要 13（Ventura）及以上。日志在 `/var/log/wgt-client.log`（�
 ## 目录
 
 ```
-cmd/wgt-server     服务端：桥接 + add-peer
+cmd/wgt-server     服务端：桥接、用户管理、tc 限速、top
 cmd/wgt-client     客户端守护进程和命令行
 cmd/wgt-gui        Wails v3 托盘界面（Windows / macOS）
 internal/          auth、transport（uTLS/WS/分帧）、wsbind（wireguard-go Bind）、netcfg、ipc、config

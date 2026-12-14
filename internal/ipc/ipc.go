@@ -29,6 +29,7 @@ const (
 	CommandDisconnect   Command = "disconnect"
 	CommandStatus       Command = "status"
 	CommandImportConfig Command = "import_config"
+	CommandRemoveServer Command = "remove_server"
 )
 
 // State 是隧道状态，GUI 按它展示加载/成功/错误。
@@ -45,15 +46,32 @@ const (
 type Request struct {
 	Command Command `json:"command"`
 
+	// Server 是服务器名：connect 时为空表示上次连接的服务器；import_config 时为空表示用域名命名。
+	Server string `json:"server,omitempty"`
+
 	// Config 只在 import_config 时携带：GUI 以普通用户运行，由守护进程写入受保护目录。
 	Config json.RawMessage `json:"config,omitempty"`
 }
 
+// ServerSummary 是一台已导入的服务器。
+type ServerSummary struct {
+	Name      string `json:"name"`
+	ServerURL string `json:"server_url,omitempty"`
+
+	// Error 非空表示这份配置读不出来，界面上仍然列出，方便用户删除。
+	Error string `json:"error,omitempty"`
+}
+
 // Status 是隧道当前状态。
 type Status struct {
-	State         State     `json:"state"`
-	Error         string    `json:"error,omitempty"`
-	HasConfig     bool      `json:"has_config"`
+	State     State  `json:"state"`
+	Error     string `json:"error,omitempty"`
+	HasConfig bool   `json:"has_config"`
+
+	// Server 是当前连接的服务器；未连接时是上次连接（下次默认连接）的服务器。
+	Server  string          `json:"server,omitempty"`
+	Servers []ServerSummary `json:"servers,omitempty"`
+
 	ServerURL     string    `json:"server_url,omitempty"`
 	Addresses     []string  `json:"addresses,omitempty"`
 	RxBytes       uint64    `json:"rx_bytes"`

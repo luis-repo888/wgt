@@ -21,7 +21,7 @@ usage() {
 
 require_commands() {
     local cmd
-    for cmd in wg wg-quick nginx openssl ip iptables wgt-server; do
+    for cmd in wg wg-quick nginx openssl ip tc iptables wgt-server; do
         if ! command -v "${cmd}" >/dev/null; then
             echo "missing command: ${cmd}" >&2
             return 1
@@ -72,11 +72,13 @@ render_nginx_site() {
         "${SHARE_DIR}/nginx/wgt.conf.template" >"${NGINX_SITE}"
 }
 
+# write_server_json 生成 server.json；用户和 WG peer 之后由 wgt-server user add 管理，不写进 wg0.conf。
 write_server_json() {
     local domain="$1"
     local secret_path="$2"
     local pin="$3"
     local allowed_ips="$4"
+    local tunnel_cidr="$5"
     local server_pubkey
     server_pubkey="$(wg pubkey <<<"$(sed -n 's/^PrivateKey = //p' "${WG_CONF}")")"
 
@@ -87,6 +89,9 @@ write_server_json() {
   "listen_addr": "${BACKEND_ADDR}",
   "path": "${secret_path}",
   "wireguard_addr": "127.0.0.1:${WG_PORT}",
+  "wireguard_interface": "${WG_IFACE}",
+  "tunnel_cidr": "${tunnel_cidr}",
+  "default_limit_mbps": 0,
   "users": [],
   "client_defaults": {
     "url": "wss://${domain}${secret_path}",
@@ -145,7 +150,7 @@ main() {
     if [[ ! -e "${WGT_DIR}/server.json" ]]; then
         local secret_path
         secret_path="/$(openssl rand -hex 12)"
-        write_server_json "${domain}" "${secret_path}" "${pin}" "${allowed_ips}"
+        write_server_json "${domain}" "${secret_path}" "${pin}" "${allowed_ips}" "${tunnel_cidr}"
     fi
 
     local configured_path
@@ -162,7 +167,8 @@ main() {
     systemctl enable --now nginx
     systemctl reload nginx
 
-    echo "done. add users with: wgt-server add-peer -address <ip/32> <user-id>" >&2
+    echo "done. add users with: wgt-server user add <user-id>" >&2
+    echo "upgrading from 0.1.x (peers in ${WG_CONF})? run once: wgt-server user migrate" >&2
 }
 
 main "$@"

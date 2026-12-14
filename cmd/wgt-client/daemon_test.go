@@ -3,7 +3,6 @@ package main
 import (
 	"net/netip"
 	"net/url"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -63,7 +62,7 @@ func TestURLPort(t *testing.T) {
 }
 
 func TestStatusReportsVersionWithoutConfig(t *testing.T) {
-	d := newDaemon(filepath.Join(t.TempDir(), "client.json"))
+	d := newDaemon(t.TempDir())
 
 	status := d.status()
 

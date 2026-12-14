@@ -47,7 +47,8 @@ func (t *tray) start() {
 	menu.AddSeparator()
 
 	t.connectItem = menu.Add("连接").OnClick(func(*application.Context) {
-		go t.runAction((&VPNService{}).Connect)
+		// 托盘不选服务器，连接上次用的那台。
+		go t.runAction(func() (ipc.Status, error) { return (&VPNService{}).Connect("") })
 	})
 	t.disconnectItem = menu.Add("断开").OnClick(func(*application.Context) {
 		go t.runAction((&VPNService{}).Disconnect)
@@ -107,7 +108,8 @@ func (t *tray) apply(status ipc.Status, err error) {
 		state = ipc.StateError
 	}
 
-	t.connectItem.SetEnabled(status.HasConfig && (state == ipc.StateDisconnected || state == ipc.StateError))
+	// 导入了多台服务器但从没连过时没有默认服务器，需要在主窗口里选。
+	t.connectItem.SetEnabled(status.Server != "" && (state == ipc.StateDisconnected || state == ipc.StateError))
 	t.disconnectItem.SetEnabled(state == ipc.StateConnected || state == ipc.StateConnecting)
 
 	if state == t.lastState {

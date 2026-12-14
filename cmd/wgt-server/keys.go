@@ -4,8 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"flag"
-	"fmt"
 	"net/netip"
 	"os"
 
@@ -25,77 +23,6 @@ type peerKeys struct {
 	publicKey    string
 	presharedKey string
 	userSecret   string
-}
-
-// addPeer 为新用户生成 WG 密钥对、PresharedKey 和认证密钥，写入服务端配置，
-// 输出客户端配置文件，并打印需要追加到内核 WireGuard 的 [Peer] 段。
-func addPeer(args []string) error {
-	flags := flag.NewFlagSet("add-peer", flag.ContinueOnError)
-	configPath := flags.String("config", defaultConfigPath, "server config file")
-	address := flags.String("address", "", "client tunnel address, e.g. 10.66.0.2/32")
-	outPath := flags.String("out", "", "client config output file (default: <user-id>.json)")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-
-	if flags.NArg() != 1 {
-		return errUsage
-	}
-	userID := flags.Arg(0)
-
-	if !config.ValidUserID(userID) {
-		return fmt.Errorf("invalid user id %q", userID)
-	}
-
-	clientAddress, err := netip.ParsePrefix(*address)
-	if err != nil {
-		return fmt.Errorf("-address: %w", err)
-	}
-
-	serverConfig, err := config.LoadServer(*configPath)
-	if err != nil {
-		return err
-	}
-
-	for _, user := range serverConfig.Users {
-		if user.ID == userID {
-			return fmt.Errorf("user %q already exists", userID)
-		}
-	}
-
-	keys, err := generatePeerKeys()
-	if err != nil {
-		return err
-	}
-
-	clientConfig := buildClientConfig(serverConfig.ClientDefaults, userID, clientAddress, keys)
-	if err := clientConfig.Validate(); err != nil {
-		return fmt.Errorf("generated client config is invalid, check client_defaults: %w", err)
-	}
-
-	if *outPath == "" {
-		*outPath = userID + ".json"
-	}
-
-	// 先写客户端配置再改服务端配置：如果写客户端失败，服务端不会多出一个无人持有密钥的用户。
-	if err := writeClientConfig(*outPath, clientConfig); err != nil {
-		return err
-	}
-
-	serverConfig.Users = append(serverConfig.Users, config.UserConfig{ID: userID, Secret: keys.userSecret})
-	if err := config.SaveServer(*configPath, serverConfig); err != nil {
-		return err
-	}
-
-	fmt.Printf("client config written to %s (contains private keys, send it securely)\n\n", *outPath)
-	fmt.Printf("append to /etc/wireguard/<iface>.conf:\n\n")
-	fmt.Printf("[Peer]\n# %s\nPublicKey = %s\nPresharedKey = %s\nAllowedIPs = %s\n\n",
-		userID, keys.publicKey, keys.presharedKey, clientAddress.Masked())
-	fmt.Printf("then apply without dropping existing peers:\n\n")
-	fmt.Printf("  wg syncconf <iface> <(wg-quick strip <iface>)\n")
-	fmt.Printf("  systemctl reload wgt-server\n")
-
-	return nil
 }
 
 func generatePeerKeys() (peerKeys, error) {

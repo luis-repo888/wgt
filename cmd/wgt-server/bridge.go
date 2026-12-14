@@ -34,6 +34,9 @@ type bridge struct {
 	// wireGuardAddr 固定为本机 WG 地址，桥接不接受任何其他目的地址，避免成为开放代理。
 	wireGuardAddr netip.AddrPort
 
+	// registry 记录在线连接和每个用户的流量，供 top / user list 查询和删除用户时踢下线。
+	registry *sessionRegistry
+
 	now func() time.Time
 }
 
@@ -70,15 +73,24 @@ func (b *bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer udpConn.Close()
 
-	slog.Info("client connected", "user", userID, "remote", clientAddr(r), "local_udp", udpConn.LocalAddr().String())
+	remote := clientAddr(r)
+	slog.Info("client connected", "user", userID, "remote", remote, "local_udp", udpConn.LocalAddr().String())
 	started := time.Now()
 
-	err = pump(packetConn, udpConn)
+	// 被踢下线时关闭两端，pump 的两个方向随之退出。
+	kick := func() {
+		packetConn.Close()
+		udpConn.Close()
+	}
+	s, traffic := b.registry.open(userID, remote, kick)
+	defer b.registry.close(s)
+
+	err = pump(packetConn, udpConn, traffic)
 	slog.Info("client disconnected", "user", userID, "duration", time.Since(started).Round(time.Second), "reason", err)
 }
 
 // pump 在 WebSocket 和 UDP 之间双向转发；任一方向出错就关闭两端，让另一方向也退出。
-func pump(packetConn *transport.PacketConn, udpConn *net.UDPConn) error {
+func pump(packetConn *transport.PacketConn, udpConn *net.UDPConn, traffic *userTraffic) error {
 	var wg sync.WaitGroup
 	var closeOnce sync.Once
 	errs := make(chan error, 2)
@@ -92,13 +104,13 @@ func pump(packetConn *transport.PacketConn, udpConn *net.UDPConn) error {
 
 	go func() {
 		defer wg.Done()
-		errs <- forwardWebSocketToUDP(packetConn, udpConn)
+		errs <- forwardWebSocketToUDP(packetConn, udpConn, traffic)
 		closeOnce.Do(closeBoth)
 	}()
 
 	go func() {
 		defer wg.Done()
-		errs <- forwardUDPToWebSocket(udpConn, packetConn)
+		errs <- forwardUDPToWebSocket(udpConn, packetConn, traffic)
 		closeOnce.Do(closeBoth)
 	}()
 
@@ -106,8 +118,8 @@ func pump(packetConn *transport.PacketConn, udpConn *net.UDPConn) error {
 	return <-errs
 }
 
-// forwardWebSocketToUDP 把消息中的每个包逐个写给内核 WireGuard。
-func forwardWebSocketToUDP(packetConn *transport.PacketConn, udpConn *net.UDPConn) error {
+// forwardWebSocketToUDP 把消息中的每个包逐个写给内核 WireGuard，按用户累计上行字节数。
+func forwardWebSocketToUDP(packetConn *transport.PacketConn, udpConn *net.UDPConn, traffic *userTraffic) error {
 	message := make([]byte, transport.MaxMessageReadSize)
 	for {
 		n, err := packetConn.ReadMessage(message)
@@ -126,12 +138,13 @@ func forwardWebSocketToUDP(packetConn *transport.PacketConn, udpConn *net.UDPCon
 			if _, err := udpConn.Write(packet); err != nil {
 				return err
 			}
+			traffic.rxBytes.Add(uint64(len(packet)))
 		}
 	}
 }
 
-// forwardUDPToWebSocket 用 recvmmsg 一次取出所有已到达的包，打包成一条消息发出。
-func forwardUDPToWebSocket(udpConn *net.UDPConn, packetConn *transport.PacketConn) error {
+// forwardUDPToWebSocket 用 recvmmsg 一次取出所有已到达的包，打包成一条消息发出，按用户累计下行字节数。
+func forwardUDPToWebSocket(udpConn *net.UDPConn, packetConn *transport.PacketConn, traffic *userTraffic) error {
 	batchConn := ipv4.NewPacketConn(udpConn)
 
 	messages := make([]ipv4.Message, udpBatchSize)
@@ -147,13 +160,16 @@ func forwardUDPToWebSocket(udpConn *net.UDPConn, packetConn *transport.PacketCon
 		}
 
 		packets = packets[:0]
+		batchBytes := 0
 		for _, message := range messages[:count] {
 			packets = append(packets, message.Buffers[0][:message.N])
+			batchBytes += message.N
 		}
 
 		if err := packetConn.WritePackets(packets); err != nil {
 			return err
 		}
+		traffic.txBytes.Add(uint64(batchBytes))
 	}
 }
 

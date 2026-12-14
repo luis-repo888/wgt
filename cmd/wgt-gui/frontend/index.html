@@ -27,18 +27,26 @@
       <button id="retry-button" class="button button-primary" type="button">重试</button>
     </section>
 
-    <!-- 空状态：还没有导入配置 -->
+    <!-- 空状态：还没有导入任何服务器 -->
     <section id="view-empty" class="card view" hidden>
-      <h2 class="card-title">还没有连接配置</h2>
+      <h2 class="card-title">还没有服务器</h2>
       <p class="muted">请导入管理员发给你的配置文件（.json）。</p>
       <button class="button button-primary import-button" type="button">导入配置文件</button>
     </section>
 
     <!-- 有配置：未连接 / 连接中 / 已连接 / 失败 -->
     <section id="view-tunnel" class="card view" hidden>
+      <div class="server-picker">
+        <label class="server-label" for="server-select">服务器</label>
+        <div class="server-controls">
+          <select id="server-select" class="select"></select>
+          <button id="remove-button" class="button button-icon" type="button" aria-label="删除所选服务器" title="删除所选服务器">删除</button>
+        </div>
+      </div>
+
       <dl class="details">
         <div class="detail-row">
-          <dt>服务器</dt>
+          <dt>地址</dt>
           <dd id="detail-server">—</dd>
         </div>
         <div class="detail-row">
@@ -62,7 +70,7 @@
 
     <footer class="app-footer">
       <div class="footer-actions">
-        <button id="reimport-button" class="button button-link import-button" type="button" hidden>导入新配置</button>
+        <button id="reimport-button" class="button button-link import-button" type="button" hidden>添加服务器</button>
         <!-- 服务异常时最需要诊断包，所以不随连接状态隐藏，只看平台是否支持 -->
         <button id="export-button" class="button button-link" type="button" hidden>导出诊断包</button>
       </div>
@@ -72,14 +80,31 @@
 
   <input id="config-input" type="file" accept=".json,application/json" hidden aria-label="选择配置文件">
 
-  <!-- 导入会覆盖已有配置，属于破坏性操作，需要二次确认 -->
-  <dialog id="confirm-dialog" class="dialog" aria-labelledby="confirm-title">
+  <!-- 选好文件后给服务器起名；同名会覆盖已有服务器，按钮变成危险色并说明 -->
+  <dialog id="import-dialog" class="dialog" aria-labelledby="import-title">
     <form method="dialog">
-      <h2 id="confirm-title" class="card-title">替换当前配置？</h2>
-      <p class="muted">导入后当前配置会被覆盖，如果正在连接会先断开。</p>
+      <h2 id="import-title" class="card-title">添加服务器</h2>
+      <label class="field">
+        <span class="field-label">名称</span>
+        <input id="import-name" class="input" type="text" maxlength="64" autocomplete="off" spellcheck="false" required
+          pattern="[A-Za-z0-9_\-][A-Za-z0-9._\-]*" aria-describedby="import-hint">
+      </label>
+      <p id="import-hint" class="hint">只能用字母、数字和 . _ -，例如 sg、jp。</p>
+      <div class="dialog-actions">
+        <button class="button" value="cancel" type="submit" formnovalidate>取消</button>
+        <button id="import-confirm" class="button button-primary" value="confirm" type="submit">添加</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 删除服务器是破坏性操作，需要二次确认 -->
+  <dialog id="remove-dialog" class="dialog" aria-labelledby="remove-title">
+    <form method="dialog">
+      <h2 id="remove-title" class="card-title">删除服务器？</h2>
+      <p id="remove-text" class="muted"></p>
       <div class="dialog-actions">
         <button class="button" value="cancel" type="submit" autofocus>取消</button>
-        <button class="button button-danger" value="confirm" type="submit">替换</button>
+        <button class="button button-danger" value="confirm" type="submit">删除</button>
       </div>
     </form>
   </dialog>

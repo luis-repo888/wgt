@@ -33,10 +33,18 @@ const (
 
 	// minUserSecretSize 对应 128 位强度，低于这个值的 HMAC 密钥视为配置错误。
 	minUserSecretSize = 16
+
+	// DefaultWireGuardInterface 与 setup-server.sh 创建的网卡一致。
+	DefaultWireGuardInterface = "wg0"
+
+	serverConfigMode = 0o600
 )
 
 // userIDPattern 限制用户 ID 的字符集，因为 token 用 "." 分隔各字段。
 var userIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// serverNamePattern 限制客户端保存的服务器名：用作文件名，允许域名里的点，但不能以点开头。
+var serverNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$`)
 
 // ClientConfig 是客户端完整配置：WireGuard 本端、对端和传输层参数。
 type ClientConfig struct {
@@ -86,17 +94,51 @@ type ServerConfig struct {
 	// WireGuardAddr 是本机内核 WireGuard 的监听地址，桥接只会转发到这里。
 	WireGuardAddr string `json:"wireguard_addr"`
 
-	TokenWindowSeconds int          `json:"token_window_seconds,omitempty"`
-	Users              []UserConfig `json:"users"`
+	TokenWindowSeconds int `json:"token_window_seconds,omitempty"`
+
+	// WireGuardInterface 是由 wgt-server 管理 peer 和限速规则的内核 WG 网卡。
+	WireGuardInterface string `json:"wireguard_interface,omitempty"`
+
+	// TunnelCIDR 是服务端隧道地址和网段（如 10.66.0.1/24），新用户的地址从这个网段里分配。
+	// 旧版配置没有这一项，由 user migrate 从 wg0.conf 补上。
+	TunnelCIDR netip.Prefix `json:"tunnel_cidr,omitempty"`
+
+	// DefaultLimitMbps 是没有单独设置限额的用户的带宽上限（上下行各自），0 表示不限。
+	DefaultLimitMbps int `json:"default_limit_mbps,omitempty"`
+
+	Users []UserConfig `json:"users"`
 
 	// ClientDefaults 是 add-peer 生成客户端配置时用到的公共参数。
 	ClientDefaults ClientDefaults `json:"client_defaults"`
 }
 
-// UserConfig 是服务端记录的一个用户的认证信息。
+// UserConfig 是服务端记录的一个用户：认证密钥、WireGuard peer 参数和限额。
+// server.json 是用户的唯一数据来源，wg0 的 peer 由 wgt-server 按它同步。
 type UserConfig struct {
 	ID     string `json:"id"`
 	Secret string `json:"secret"`
+
+	// PublicKey、PresharedKey、Address 在旧版配置里为空，由 user migrate 从 wg0.conf 补上。
+	PublicKey    string       `json:"public_key,omitempty"`
+	PresharedKey string       `json:"preshared_key,omitempty"`
+	Address      netip.Prefix `json:"address,omitempty"`
+
+	// LimitMbps 为 nil 时使用 default_limit_mbps；0 表示这个用户不限速。
+	LimitMbps *int `json:"limit_mbps,omitempty"`
+}
+
+// EffectiveLimitMbps 返回用户实际生效的限额，0 表示不限。
+func (u UserConfig) EffectiveLimitMbps(defaultMbps int) int {
+	if u.LimitMbps == nil {
+		return defaultMbps
+	}
+
+	return *u.LimitMbps
+}
+
+// HasPeer 表示这个用户的 WireGuard peer 信息是否完整，旧版未迁移的用户返回 false。
+func (u UserConfig) HasPeer() bool {
+	return u.PublicKey != "" && u.Address.IsValid()
 }
 
 // ClientDefaults 是所有客户端共用的连接参数。
@@ -152,6 +194,10 @@ func LoadServer(path string) (*ServerConfig, error) {
 		cfg.TokenWindowSeconds = DefaultTokenWindowSeconds
 	}
 
+	if cfg.WireGuardInterface == "" {
+		cfg.WireGuardInterface = DefaultWireGuardInterface
+	}
+
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -159,14 +205,29 @@ func LoadServer(path string) (*ServerConfig, error) {
 	return &cfg, nil
 }
 
-// SaveServer 把服务端配置写回文件，权限 0600，因为里面有用户密钥。
+// SaveServer 校验后原子写回服务端配置（先写临时文件再改名），权限 0600，因为里面有用户密钥。
+// 运行中的 wgt-server 随时可能重新加载，不能让它读到写了一半的文件。
 func SaveServer(path string, cfg *ServerConfig) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+
 	raw, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
 
-	return os.WriteFile(path, append(raw, '\n'), 0o600)
+	tmpPath := path + ".tmp"
+	if err := os.WriteFile(tmpPath, append(raw, '\n'), serverConfigMode); err != nil {
+		return err
+	}
+
+	if err := os.Rename(tmpPath, path); err != nil {
+		os.Remove(tmpPath)
+		return err
+	}
+
+	return nil
 }
 
 // Validate 检查客户端配置的必填项和取值范围。
@@ -268,7 +329,23 @@ func (c *ServerConfig) Validate() error {
 		return errors.New("token_window_seconds: must be positive")
 	}
 
+	if c.TunnelCIDR.IsValid() && !c.TunnelCIDR.Addr().Is4() {
+		return errors.New("tunnel_cidr: only IPv4 is supported")
+	}
+
+	if c.DefaultLimitMbps < 0 {
+		return errors.New("default_limit_mbps: must not be negative")
+	}
+
+	return c.validateUsers()
+}
+
+// validateUsers 检查用户 ID、公钥、地址都不重复，地址必须是隧道网段内的单个主机地址。
+func (c *ServerConfig) validateUsers() error {
 	seenIDs := make(map[string]bool)
+	seenKeys := make(map[string]bool)
+	seenAddrs := make(map[netip.Addr]bool)
+
 	for _, user := range c.Users {
 		if !userIDPattern.MatchString(user.ID) {
 			return fmt.Errorf("users: invalid id %q", user.ID)
@@ -281,6 +358,58 @@ func (c *ServerConfig) Validate() error {
 
 		if _, err := DecodeUserSecret(user.Secret); err != nil {
 			return fmt.Errorf("users[%s].secret: %w", user.ID, err)
+		}
+
+		if err := c.validateUserPeer(user); err != nil {
+			return fmt.Errorf("users[%s].%w", user.ID, err)
+		}
+
+		if user.PublicKey != "" {
+			if seenKeys[user.PublicKey] {
+				return fmt.Errorf("users[%s].public_key: used by another user", user.ID)
+			}
+			seenKeys[user.PublicKey] = true
+		}
+
+		if user.Address.IsValid() {
+			if seenAddrs[user.Address.Addr()] {
+				return fmt.Errorf("users[%s].address: used by another user", user.ID)
+			}
+			seenAddrs[user.Address.Addr()] = true
+		}
+	}
+
+	return nil
+}
+
+func (c *ServerConfig) validateUserPeer(user UserConfig) error {
+	if user.PublicKey != "" {
+		if _, err := DecodeKey(user.PublicKey); err != nil {
+			return fmt.Errorf("public_key: %w", err)
+		}
+	}
+
+	if user.PresharedKey != "" {
+		if _, err := DecodeKey(user.PresharedKey); err != nil {
+			return fmt.Errorf("preshared_key: %w", err)
+		}
+	}
+
+	if user.LimitMbps != nil && *user.LimitMbps < 0 {
+		return errors.New("limit_mbps: must not be negative")
+	}
+
+	if !user.Address.IsValid() {
+		return nil
+	}
+
+	if !user.Address.Addr().Is4() || user.Address.Bits() != 32 {
+		return errors.New("address: must be a single IPv4 address (/32)")
+	}
+
+	if c.TunnelCIDR.IsValid() {
+		if !c.TunnelCIDR.Masked().Contains(user.Address.Addr()) || user.Address.Addr() == c.TunnelCIDR.Addr() {
+			return fmt.Errorf("address: must be inside %s and not the server address", c.TunnelCIDR)
 		}
 	}
 
@@ -304,6 +433,11 @@ func (c *ServerConfig) UserSecrets() (map[string][]byte, error) {
 // ValidUserID 判断用户 ID 是否合法。
 func ValidUserID(id string) bool {
 	return userIDPattern.MatchString(id)
+}
+
+// ValidServerName 判断客户端保存的服务器名是否合法。
+func ValidServerName(name string) bool {
+	return serverNamePattern.MatchString(name)
 }
 
 // DecodeKey 解码 wg 工具格式（base64）的 32 字节密钥。

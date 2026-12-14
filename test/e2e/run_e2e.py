@@ -37,6 +37,55 @@ WG_PORT = 51820
 TUNNEL_SERVER_IP = "10.66.0.1"
 TUNNEL_CLIENT_IP = "10.66.0.2"
 
+
+@dataclass(frozen=True)
+class ServerSite:
+    """一台 wgt 服务器：独立的 wg 网卡、wgt-server、nginx vhost 和管理 socket。"""
+
+    name: str
+    domain: str
+    secret_path: str
+    backend_addr: str
+    wg_interface: str
+    wg_port: int
+    tunnel_server_ip: str
+    tunnel_prefix: int = 24
+
+    @property
+    def tunnel_cidr(self) -> str:
+        return f"{self.tunnel_server_ip}/{self.tunnel_prefix}"
+
+    @property
+    def tunnel_network(self) -> str:
+        base = self.tunnel_server_ip.rsplit(".", 1)[0]
+        return f"{base}.0/{self.tunnel_prefix}"
+
+
+# SITE_SG 是主服务器，SITE_JP 用来测试客户端在两台服务器之间切换。
+SITE_SG = ServerSite(
+    name="sg",
+    domain=DOMAIN,
+    secret_path=SECRET_PATH,
+    backend_addr=BACKEND_ADDR,
+    wg_interface="wg0",
+    wg_port=WG_PORT,
+    tunnel_server_ip=TUNNEL_SERVER_IP,
+)
+SITE_JP = ServerSite(
+    name="jp",
+    domain="vpn2.e2e.test",
+    secret_path="/e2e-secret-path-2",
+    backend_addr="127.0.0.1:18081",
+    wg_interface="wg1",
+    wg_port=51822,
+    tunnel_server_ip="10.67.0.1",
+)
+
+# 限速检查：iperf3 测得的吞吐与限额的允许偏差。
+LIMIT_MBPS = 20
+LIMIT_TOLERANCE = 0.15
+LIMIT_IPERF_SECONDS = 6
+
 # 基线：不经过 wgt 的原版内核 WireGuard，走 UDP。
 BASELINE_PORT = 51821
 BASELINE_SERVER_IP = "10.77.0.1"
@@ -196,26 +245,37 @@ def setup_topology() -> None:
     # 客户端命名空间里的域名解析：ip netns exec 会把 /etc/netns/<ns>/hosts 绑定挂载到 /etc/hosts。
     hosts_dir = Path("/etc/netns") / CLIENT_NS
     hosts_dir.mkdir(parents=True, exist_ok=True)
-    (hosts_dir / "hosts").write_text(f"127.0.0.1 localhost\n{SERVER_IP} {DOMAIN}\n")
+    (hosts_dir / "hosts").write_text(
+        f"127.0.0.1 localhost\n{SERVER_IP} {SITE_SG.domain}\n{SERVER_IP} {SITE_JP.domain}\n"
+    )
 
 
 # ---------- 服务端 ----------
 
 
-def setup_server_wireguard(ctx: Context) -> str:
-    """创建内核 wg0，并只允许回环访问 WG 端口；返回服务端公钥。"""
+def setup_server_wireguard(ctx: Context, site: ServerSite) -> str:
+    """创建内核 WG 网卡（不加 peer，由 wgt-server 管理），并只允许回环访问 WG 端口；返回服务端公钥。"""
     private_key = run(["wg", "genkey"]).strip()
-    key_file = ctx.workdir / "server.key"
+    key_file = ctx.workdir / f"{site.name}-server.key"
     key_file.write_text(private_key + "\n")
     key_file.chmod(0o600)
 
-    run(["ip", "link", "add", "wg0", "type", "wireguard"], ns=SERVER_NS)
+    dev = site.wg_interface
+    run(["ip", "link", "add", dev, "type", "wireguard"], ns=SERVER_NS)
     run(
-        ["wg", "set", "wg0", "listen-port", str(WG_PORT), "private-key", str(key_file)],
+        [
+            "wg",
+            "set",
+            dev,
+            "listen-port",
+            str(site.wg_port),
+            "private-key",
+            str(key_file),
+        ],
         ns=SERVER_NS,
     )
-    run(["ip", "addr", "add", f"{TUNNEL_SERVER_IP}/24", "dev", "wg0"], ns=SERVER_NS)
-    run(["ip", "link", "set", "wg0", "up"], ns=SERVER_NS)
+    run(["ip", "addr", "add", site.tunnel_cidr, "dev", dev], ns=SERVER_NS)
+    run(["ip", "link", "set", dev, "up"], ns=SERVER_NS)
     run(
         [
             "iptables",
@@ -224,7 +284,7 @@ def setup_server_wireguard(ctx: Context) -> str:
             "-p",
             "udp",
             "--dport",
-            str(WG_PORT),
+            str(site.wg_port),
             "!",
             "-i",
             "lo",
@@ -243,23 +303,24 @@ def run_with_input(cmd: list[str], stdin: str) -> str:
     ).stdout.strip()
 
 
-def setup_nginx(ctx: Context) -> str:
-    """生成自签证书、渲染站点模板并在服务端命名空间启动 nginx；返回证书指纹。"""
-    tls_dir = ctx.workdir / "tls"
+def render_site(ctx: Context, site: ServerSite, site_root: Path) -> tuple[str, str]:
+    """为一台服务器生成自签证书并渲染 nginx 站点配置，返回（配置内容, 证书指纹）。"""
+    tls_dir = ctx.workdir / f"tls-{site.name}"
     pin = run(
-        [str(REPO_ROOT / "deploy/nginx/gen-selfsigned-cert.sh"), DOMAIN, str(tls_dir)]
+        [
+            str(REPO_ROOT / "deploy/nginx/gen-selfsigned-cert.sh"),
+            site.domain,
+            str(tls_dir),
+        ]
     ).strip()
-
-    site_root = ctx.workdir / "site"
-    shutil.copytree(REPO_ROOT / "deploy/nginx/site", site_root)
 
     template = (REPO_ROOT / "deploy/nginx/wgt.conf.template").read_text()
     replacements = {
-        "__DOMAIN__": DOMAIN,
-        "__SECRET_PATH__": SECRET_PATH,
-        "__CERT__": str(tls_dir / f"{DOMAIN}.crt"),
-        "__KEY__": str(tls_dir / f"{DOMAIN}.key"),
-        "__BACKEND__": BACKEND_ADDR,
+        "__DOMAIN__": site.domain,
+        "__SECRET_PATH__": site.secret_path,
+        "__CERT__": str(tls_dir / f"{site.domain}.crt"),
+        "__KEY__": str(tls_dir / f"{site.domain}.key"),
+        "__BACKEND__": site.backend_addr,
         "__SITE_ROOT__": str(site_root),
         "__HTTP_PORT__": "80",
         "__HTTPS_PORT__": "443",
@@ -267,9 +328,28 @@ def setup_nginx(ctx: Context) -> str:
     for placeholder, value in replacements.items():
         template = template.replace(placeholder, value)
 
+    return template, pin
+
+
+def setup_nginx(ctx: Context, sites: list[ServerSite]) -> dict[str, str]:
+    """在服务端命名空间启动 nginx，每台服务器一个按 SNI 区分的 vhost；返回各服务器的证书指纹。"""
+    site_root = ctx.workdir / "site"
+    shutil.copytree(REPO_ROOT / "deploy/nginx/site", site_root)
+
     nginx_dir = ctx.workdir / "nginx"
     nginx_dir.mkdir()
-    (nginx_dir / "wgt.conf").write_text(template)
+    pins = {}
+    includes = []
+    for index, site in enumerate(sites):
+        config, pins[site.name] = render_site(ctx, site, site_root)
+        # 模板开头的 limit zone 和 map 只能定义一次，后面的 vhost 只保留 server 块（共用同一组 zone）。
+        if index > 0:
+            config = config[config.index("server {") :]
+        conf_path = nginx_dir / f"{site.name}.conf"
+        conf_path.write_text(config)
+        includes.append(f"    include {conf_path};")
+
+    include_lines = "\n".join(includes)
     (nginx_dir / "nginx.conf").write_text(f"""
 user root;
 worker_processes 2;
@@ -284,13 +364,13 @@ http {{
     fastcgi_temp_path {nginx_dir}/fastcgi;
     uwsgi_temp_path {nginx_dir}/uwsgi;
     scgi_temp_path {nginx_dir}/scgi;
-    include {nginx_dir}/wgt.conf;
+{include_lines}
 }}
 """)
 
     run(["nginx", "-t", "-c", str(nginx_dir / "nginx.conf")], ns=SERVER_NS)
     run(["nginx", "-c", str(nginx_dir / "nginx.conf")], ns=SERVER_NS)
-    return pin
+    return pins
 
 
 def stop_nginx(ctx: Context) -> None:
@@ -304,18 +384,20 @@ def stop_nginx(ctx: Context) -> None:
 
 
 def write_server_config(
-    ctx: Context, server_pubkey: str, pin: str, allowed_ips: list[str]
+    ctx: Context, site: ServerSite, server_pubkey: str, pin: str, allowed_ips: list[str]
 ) -> Path:
-    path = ctx.workdir / "server.json"
+    path = ctx.workdir / f"server-{site.name}.json"
     path.write_text(
         json.dumps(
             {
-                "listen_addr": BACKEND_ADDR,
-                "path": SECRET_PATH,
-                "wireguard_addr": f"127.0.0.1:{WG_PORT}",
+                "listen_addr": site.backend_addr,
+                "path": site.secret_path,
+                "wireguard_addr": f"127.0.0.1:{site.wg_port}",
+                "wireguard_interface": site.wg_interface,
+                "tunnel_cidr": site.tunnel_cidr,
                 "users": [],
                 "client_defaults": {
-                    "url": f"wss://{DOMAIN}{SECRET_PATH}",
+                    "url": f"wss://{site.domain}{site.secret_path}",
                     "cert_pin_sha256": pin,
                     "wireguard_public_key": server_pubkey,
                     "allowed_ips": allowed_ips,
@@ -328,42 +410,51 @@ def write_server_config(
     return path
 
 
-def add_peer(ctx: Context, server_config: Path, user_id: str, tunnel_ip: str) -> Path:
-    """用 wgt-server add-peer 生成客户端配置，并把 peer 加到内核 WG。"""
-    client_config = ctx.workdir / f"{user_id}.json"
-    run(
-        [
-            str(ctx.bin_dir / "wgt-server"),
-            "add-peer",
-            "-config",
-            str(server_config),
-            "-address",
-            f"{tunnel_ip}/32",
-            "-out",
-            str(client_config),
-            user_id,
-        ]
+def server_env(ctx: Context, site: ServerSite) -> dict:
+    """每台 wgt-server 用自己的管理 socket，user 命令通过它通知对应的服务重新加载。"""
+    env = dict(os.environ)
+    env["WGT_ADMIN_SOCKET"] = str(ctx.workdir / f"admin-{site.name}.sock")
+    return env
+
+
+def start_server(
+    ctx: Context, site: ServerSite, server_config: Path, log_name: str
+) -> subprocess.Popen:
+    process = start(
+        ctx,
+        [str(ctx.bin_dir / "wgt-server"), "run", "-config", str(server_config)],
+        SERVER_NS,
+        log_name,
+        env=server_env(ctx, site),
+    )
+    admin_socket = Path(server_env(ctx, site)["WGT_ADMIN_SOCKET"])
+    if not wait_until(admin_socket.exists, 5):
+        raise RuntimeError(f"wgt-server {site.name} admin socket did not appear")
+    return process
+
+
+def server_cli(
+    ctx: Context, site: ServerSite, server_config: Path, *args: str, check: bool = True
+) -> str:
+    """在服务端命名空间执行 wgt-server 子命令，-config 自动插在子命令参数最前面。"""
+    command, *rest = args
+    if command == "user":
+        cmd = ["user", rest[0], "-config", str(server_config), *rest[1:]]
+    else:
+        cmd = [command, *rest]
+    return run(
+        [str(ctx.bin_dir / "wgt-server"), *cmd],
+        ns=SERVER_NS,
+        check=check,
+        env=server_env(ctx, site),
     )
 
-    client = json.loads(client_config.read_text())
-    client_pubkey = run_with_input(["wg", "pubkey"], client["interface"]["private_key"])
-    psk_file = ctx.workdir / f"{user_id}.psk"
-    psk_file.write_text(client["peer"]["preshared_key"] + "\n")
-    psk_file.chmod(0o600)
 
-    run(
-        [
-            "wg",
-            "set",
-            "wg0",
-            "peer",
-            client_pubkey,
-            "preshared-key",
-            str(psk_file),
-            "allowed-ips",
-            f"{tunnel_ip}/32",
-        ],
-        ns=SERVER_NS,
+def user_add(ctx: Context, site: ServerSite, server_config: Path, user_id: str) -> Path:
+    """用 wgt-server user add 建用户：自动分配地址、加 WG peer、通知运行中的服务。"""
+    client_config = ctx.workdir / f"{site.name}-{user_id}.json"
+    server_cli(
+        ctx, site, server_config, "user", "add", "-out", str(client_config), user_id
     )
     return client_config
 
@@ -386,12 +477,19 @@ def client_cli(ctx: Context, *args: str, check: bool = True) -> str:
     )
 
 
-def start_client_daemon(
-    ctx: Context, config_path: Path, log_name: str
-) -> subprocess.Popen:
+def client_config_dir(ctx: Context) -> Path:
+    return ctx.workdir / "client-config"
+
+
+def start_client_daemon(ctx: Context, log_name: str) -> subprocess.Popen:
     process = start(
         ctx,
-        [str(ctx.bin_dir / "wgt-client"), "run", "-config", str(config_path)],
+        [
+            str(ctx.bin_dir / "wgt-client"),
+            "run",
+            "-config-dir",
+            str(client_config_dir(ctx)),
+        ],
         CLIENT_NS,
         log_name,
         env=client_env(ctx),
@@ -527,20 +625,33 @@ def strip_date(headers: str) -> str:
 
 
 def check_tunnel_basic(ctx: Context, client_config: Path) -> subprocess.Popen:
-    daemon = start_client_daemon(
-        ctx, ctx.workdir / "client-installed.json", "client.log"
+    """旧版单服务器配置自动迁移，导入、连接、状态查询。"""
+    config_dir = client_config_dir(ctx)
+    config_dir.mkdir(mode=0o700)
+    legacy = config_dir / "client.json"
+    shutil.copy(client_config, legacy)
+
+    daemon = start_client_daemon(ctx, "client.log")
+
+    servers = client_cli(ctx, "list")
+    ctx.record(
+        "client: legacy client.json migrated to a named server",
+        DOMAIN in servers
+        and not legacy.exists()
+        and (config_dir / "client.json.migrated").exists(),
+        servers.strip().replace("\n", " | "),
     )
 
     status_before = client_cli(ctx, "status")
     ctx.record(
-        "client: status before import shows disconnected",
+        "client: status before connect shows disconnected",
         "disconnected" in status_before,
     )
 
     client_cli(ctx, "import", str(client_config))
-    imported = ctx.workdir / "client-installed.json"
+    imported = config_dir / "servers" / f"{DOMAIN}.json"
     ctx.record(
-        "client: import writes config with mode 0600",
+        "client: import writes servers/<domain>.json with mode 0600",
         imported.exists() and (imported.stat().st_mode & 0o777) == 0o600,
     )
 
@@ -650,6 +761,174 @@ def check_wire_traffic(ctx: Context) -> None:
     )
 
 
+def check_user_stats(ctx: Context, server_config: Path) -> None:
+    """user list 和 top 能看到在线用户、来源 IP 和流量。"""
+    run(["ping", "-c", "20", "-i", "0.05", TUNNEL_SERVER_IP], ns=CLIENT_NS)
+
+    listing = server_cli(ctx, SITE_SG, server_config, "user", "list")
+    alice_line = next(
+        (line for line in listing.splitlines() if line.startswith("alice")), ""
+    )
+    ctx.record(
+        "server: user list shows alice online with traffic",
+        TUNNEL_CLIENT_IP in alice_line
+        and " 1 " in alice_line
+        and " 0 B" not in alice_line,
+        alice_line,
+    )
+
+    pinger = start(
+        ctx, ["ping", "-i", "0.05", TUNNEL_SERVER_IP], CLIENT_NS, "ping-top.log"
+    )
+    top = server_cli(ctx, SITE_SG, server_config, "top", "-count", "1")
+    stop(pinger)
+    top_line = next((line for line in top.splitlines() if line.startswith("alice")), "")
+    ctx.record(
+        "server: top shows alice from the real client IP with a live rate",
+        CLIENT_IP in top_line and "bit/s" in top_line and " 0 bit/s" not in top_line,
+        top_line,
+    )
+
+
+def iperf_rate(target: str, reverse: bool) -> float | None:
+    """限速检查用的短时 iperf3，返回接收端吞吐（Mbit/s）。"""
+    output = run(
+        [
+            "iperf3",
+            "-c",
+            target,
+            "-t",
+            str(LIMIT_IPERF_SECONDS),
+            "-J",
+            *(["-R"] if reverse else []),
+        ],
+        ns=CLIENT_NS,
+        check=False,
+    )
+    try:
+        report = json.loads(output)
+        return report["end"]["sum_received"]["bits_per_second"] / 1e6
+    except (json.JSONDecodeError, KeyError):
+        print(f"[LIMIT] iperf3 failed: {output[:200]}", flush=True)
+        return None
+
+
+def within_limit(rate: float | None, limit: int) -> bool:
+    return rate is not None and abs(rate - limit) <= limit * LIMIT_TOLERANCE
+
+
+def check_limits(ctx: Context, server_config: Path) -> None:
+    """单用户限速上下行都生效，在线修改立即生效，取消后 tc 规则和 IFB 网卡都被清掉。"""
+    iperf_server = start(ctx, ["iperf3", "-s"], SERVER_NS, "iperf3-limit.log")
+    time.sleep(1)
+
+    try:
+        server_cli(
+            ctx, SITE_SG, server_config, "user", "limit", "alice", str(LIMIT_MBPS)
+        )
+        up = iperf_rate(TUNNEL_SERVER_IP, reverse=False)
+        down = iperf_rate(TUNNEL_SERVER_IP, reverse=True)
+        ctx.record(
+            f"limit: {LIMIT_MBPS} Mbit/s applied to both directions",
+            within_limit(up, LIMIT_MBPS) and within_limit(down, LIMIT_MBPS),
+            f"up {format_rate(up).strip()} / down {format_rate(down).strip()} Mbit/s",
+        )
+
+        doubled = LIMIT_MBPS * 2
+        server_cli(ctx, SITE_SG, server_config, "user", "limit", "alice", str(doubled))
+        down = iperf_rate(TUNNEL_SERVER_IP, reverse=True)
+        ctx.record(
+            f"limit: live change to {doubled} Mbit/s takes effect",
+            within_limit(down, doubled),
+            f"down {format_rate(down).strip()} Mbit/s",
+        )
+
+        server_cli(ctx, SITE_SG, server_config, "user", "limit", "alice", "default")
+        qdiscs = run(["tc", "qdisc", "show", "dev", SITE_SG.wg_interface], ns=SERVER_NS)
+        ifb = run(
+            ["ip", "link", "show", f"{SITE_SG.wg_interface}-ifb"],
+            ns=SERVER_NS,
+            check=False,
+        )
+        down = iperf_rate(TUNNEL_SERVER_IP, reverse=True)
+        ctx.record(
+            "limit: back to unlimited removes tc rules and the ifb device",
+            "htb" not in qdiscs
+            and not ifb
+            and down is not None
+            and down > doubled * 1.5,
+            f"down {format_rate(down).strip()} Mbit/s",
+        )
+    finally:
+        stop(iperf_server)
+
+
+def wg_peer_count(site: ServerSite) -> int:
+    return len(run(["wg", "show", site.wg_interface, "peers"], ns=SERVER_NS).split())
+
+
+def check_user_delete(ctx: Context, server_config: Path) -> None:
+    """新增用户立即可用；删除后它的 peer 被移除、在线连接被断开，重连也被拒。"""
+    bob_config = user_add(ctx, SITE_SG, server_config, "bob")
+    client_cli(ctx, "import", "-name", "bob", str(bob_config))
+    client_cli(ctx, "connect", "bob")
+    bob_ip = json.loads(bob_config.read_text())["interface"]["addresses"][0].split("/")[
+        0
+    ]
+    connected = wait_until(
+        lambda: can_ping(CLIENT_NS, TUNNEL_SERVER_IP), CONNECT_TIMEOUT
+    )
+    ctx.record(
+        "server: user added while running can connect at once",
+        connected and wg_peer_count(SITE_SG) == 2,
+        f"bob got {bob_ip}",
+    )
+
+    server_cli(ctx, SITE_SG, server_config, "user", "del", "bob")
+    kicked = wait_until(lambda: not can_ping(CLIENT_NS, TUNNEL_SERVER_IP), 10)
+    time.sleep(3)
+    status = client_cli(ctx, "status", check=False)
+    ctx.record(
+        "server: deleted user is kicked, its peer removed and reconnects rejected",
+        kicked and wg_peer_count(SITE_SG) == 1 and "status 404" in status,
+        status.strip().splitlines()[-1],
+    )
+
+    client_cli(ctx, "remove", "bob")
+    client_cli(ctx, "connect", DOMAIN)
+    wait_until(lambda: can_ping(CLIENT_NS, TUNNEL_SERVER_IP), CONNECT_TIMEOUT)
+
+
+def check_multi_server(ctx: Context, jp_config: Path) -> None:
+    """客户端导入两台服务器，按名字切换，同一时间只连一台。"""
+    client_cli(ctx, "import", "-name", "jp", str(jp_config))
+    servers = client_cli(ctx, "list")
+    ctx.record(
+        "multi-server: list shows both servers, current one marked",
+        "jp" in servers and f"* {DOMAIN}" in " ".join(servers.split()),
+        servers.strip().replace("\n", " | "),
+    )
+
+    client_cli(ctx, "connect", "jp")
+    on_jp = wait_until(
+        lambda: can_ping(CLIENT_NS, SITE_JP.tunnel_server_ip), CONNECT_TIMEOUT
+    )
+    ctx.record(
+        "multi-server: switch to jp, sg tunnel torn down",
+        on_jp and not can_ping(CLIENT_NS, TUNNEL_SERVER_IP),
+    )
+
+    client_cli(ctx, "connect", DOMAIN)
+    on_sg = wait_until(lambda: can_ping(CLIENT_NS, TUNNEL_SERVER_IP), CONNECT_TIMEOUT)
+    status = client_cli(ctx, "status")
+    ctx.record(
+        "multi-server: switch back to sg",
+        on_sg
+        and not can_ping(CLIENT_NS, SITE_JP.tunnel_server_ip)
+        and f"server:         {DOMAIN}" in status,
+    )
+
+
 def check_recovery(ctx: Context, server_config: Path) -> subprocess.Popen:
     """杀掉 wgt-server 再拉起，客户端应自动重连。"""
     for process in list(ctx.processes):
@@ -660,12 +939,7 @@ def check_recovery(ctx: Context, server_config: Path) -> subprocess.Popen:
         wait_until(lambda: not can_ping(CLIENT_NS, TUNNEL_SERVER_IP), 20),
     )
 
-    server = start(
-        ctx,
-        [str(ctx.bin_dir / "wgt-server"), "run", "-config", str(server_config)],
-        SERVER_NS,
-        "server-restarted.log",
-    )
+    server = start_server(ctx, SITE_SG, server_config, "server-restarted.log")
     started = time.monotonic()
     recovered = wait_until(lambda: can_ping(CLIENT_NS, TUNNEL_SERVER_IP), 60)
     ctx.record(
@@ -788,57 +1062,90 @@ class GuiSession:
         run(["import", "-display", GUI_DISPLAY, "-window", "root", str(path)])
         return path
 
-    def press(self, *keys: str) -> None:
-        window_ids = run(
-            ["xdotool", "search", "--name", "wgt VPN"],
-            env={**os.environ, "DISPLAY": GUI_DISPLAY},
-        ).split()
+    def press(self, *keys: str, focus_main: bool = True) -> None:
         display_env = {**os.environ, "DISPLAY": GUI_DISPLAY}
-        # 带 --window 的 xdotool key 发的是合成事件，GTK 会忽略；先给窗口焦点，再发真实按键。
-        run(["xdotool", "windowfocus", "--sync", window_ids[-1]], env=display_env)
+        if focus_main:
+            window_ids = run(
+                ["xdotool", "search", "--name", "wgt VPN"], env=display_env
+            ).split()
+            # 带 --window 的 xdotool key 发的是合成事件，GTK 会忽略；先给窗口焦点，再发真实按键。
+            run(["xdotool", "windowfocus", "--sync", window_ids[-1]], env=display_env)
         for key in keys:
             run(["xdotool", "key", key], env=display_env)
             time.sleep(0.3)
 
+    def type_text(self, text: str) -> None:
+        """向当前焦点窗口（例如文件选择框）输入文字。"""
+        display_env = {**os.environ, "DISPLAY": GUI_DISPLAY}
+        run(["xdotool", "type", "--delay", "20", text], env=display_env)
+        time.sleep(0.3)
 
-def capture_gui_states(ctx: Context, client_config: Path, out_dir: Path) -> None:
+
+def remove_all_servers(ctx: Context) -> None:
+    for line in client_cli(ctx, "list").splitlines()[1:]:
+        name = line.lstrip("* ").split()[0]
+        client_cli(ctx, "remove", name)
+
+
+def capture_gui_states(
+    ctx: Context, client_config: Path, jp_config: Path, out_dir: Path
+) -> None:
     """按真实守护进程驱动 GUI 进入各个状态并截图，结果需要人工查看。"""
     out_dir.mkdir(parents=True, exist_ok=True)
-    installed = ctx.workdir / "client-installed.json"
     session = GuiSession(ctx, out_dir)
 
     try:
         client_cli(ctx, "disconnect")
-        installed.unlink(missing_ok=True)
+        remove_all_servers(ctx)
         session.start()
         shots = [session.screenshot("1-empty")]
 
         client_cli(ctx, "import", str(client_config))
+        client_cli(ctx, "import", "-name", "jp", str(jp_config))
+        client_cli(ctx, "connect", DOMAIN)
+        session.stop_gui()
+        client_cli(ctx, "disconnect")
+        session.start()
         shots.append(session.screenshot("2-disconnected"))
 
-        client_cli(ctx, "connect")
+        client_cli(ctx, "connect", DOMAIN)
         wait_until(lambda: can_ping(CLIENT_NS, TUNNEL_SERVER_IP), CONNECT_TIMEOUT)
         run(["ping", "-c", "50", "-i", "0.02", TUNNEL_SERVER_IP], ns=CLIENT_NS)
         shots.append(session.screenshot("3-connected"))
 
-        # 键盘操作：Tab 到“导入新配置”，回车打开二次确认框。
+        # 键盘操作：Tab 到服务器下拉框，方向键选 jp，按钮应变成“切换到 jp”。
+        session.press("Tab", "Up")
+        shots.append(session.screenshot("4-switch-target"))
+
+        # Tab 到删除按钮，回车打开删除确认框。
+        session.press("Tab", "Return")
+        shots.append(session.screenshot("5-remove-dialog"))
+        session.press("Escape")
+
+        # Tab 到“添加服务器”，在文件选择框里输入路径；选同域名的配置，名称框应提示会覆盖。
         session.press("Tab", "Tab", "Return")
-        shots.append(session.screenshot("4-confirm-dialog"))
+        time.sleep(2)
+        session.press("ctrl+l", focus_main=False)
+        session.type_text(str(client_config))
+        session.press("Return", focus_main=False)
+        shots.append(session.screenshot("6-import-dialog"))
         session.press("Escape")
 
         bad = ctx.workdir / "client-badpin.json"
         if bad.exists():
+            session.stop_gui()
             client_cli(ctx, "disconnect")
             client_cli(ctx, "import", str(bad))
             client_cli(ctx, "connect", check=False)
-            shots.append(session.screenshot("5-retrying"))
+            session.start()
+            shots.append(session.screenshot("7-retrying"))
             client_cli(ctx, "disconnect")
             client_cli(ctx, "import", str(client_config))
 
         session.stop_gui()
-        client_cli(ctx, "connect")
+        client_cli(ctx, "connect", DOMAIN)
         session.start(dark=True)
-        shots.append(session.screenshot("6-connected-dark"))
+        shots.append(session.screenshot("8-connected-dark"))
     finally:
         session.stop()
 
@@ -1025,27 +1332,30 @@ def main() -> int:
 
     try:
         setup_topology()
-        server_pubkey = setup_server_wireguard(ctx)
-        pin = setup_nginx(ctx)
+        pins = setup_nginx(ctx, [SITE_SG, SITE_JP])
 
-        server_config = write_server_config(ctx, server_pubkey, pin, ["10.66.0.0/24"])
-        start(
-            ctx,
-            [str(ctx.bin_dir / "wgt-server"), "run", "-config", str(server_config)],
-            SERVER_NS,
-            "server.log",
-        )
-        time.sleep(0.5)
+        server_configs = {}
+        for site in (SITE_SG, SITE_JP):
+            server_pubkey = setup_server_wireguard(ctx, site)
+            server_configs[site.name] = write_server_config(
+                ctx, site, server_pubkey, pins[site.name], [site.tunnel_network]
+            )
+            start_server(
+                ctx, site, server_configs[site.name], f"server-{site.name}.log"
+            )
+        server_config = server_configs[SITE_SG.name]
 
-        # 先启动服务端再 add-peer，验证 SIGHUP 热加载用户。
-        client_config = add_peer(ctx, server_config, "alice", TUNNEL_CLIENT_IP)
-        server_process = ctx.processes[-1]
-        server_process.send_signal(signal.SIGHUP)
-        time.sleep(0.5)
+        # 服务端运行中再 user add，验证通过管理 socket 热加载用户。
+        client_config = user_add(ctx, SITE_SG, server_config, "alice")
+        jp_config = user_add(ctx, SITE_JP, server_configs[SITE_JP.name], "alice")
 
         check_probing(ctx)
         check_tunnel_basic(ctx, client_config)
         check_wire_traffic(ctx)
+        check_user_stats(ctx, server_config)
+        check_limits(ctx, server_config)
+        check_user_delete(ctx, server_config)
+        check_multi_server(ctx, jp_config)
         check_recovery(ctx, server_config)
         check_wrong_pin(ctx, client_config)
 
@@ -1056,11 +1366,13 @@ def main() -> int:
         check_full_tunnel(ctx, full_config)
 
         if args.gui_screenshots:
-            capture_gui_states(ctx, client_config, args.gui_screenshots.resolve())
+            capture_gui_states(
+                ctx, client_config, jp_config, args.gui_screenshots.resolve()
+            )
 
         if not args.skip_perf:
             client_cli(ctx, "import", str(client_config))
-            client_cli(ctx, "connect")
+            client_cli(ctx, "connect", DOMAIN)
             wait_until(lambda: can_ping(CLIENT_NS, TUNNEL_SERVER_IP), CONNECT_TIMEOUT)
             setup_baseline_wireguard(ctx)
             if args.clean_only:

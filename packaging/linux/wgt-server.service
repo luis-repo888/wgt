@@ -2,11 +2,16 @@
 Description=wgt VPN server bridge (WebSocket to WireGuard)
 Wants=network-online.target
 After=network-online.target wg-quick@wg0.service
+# wg0.conf 里没有 peer：wg0 重启后 peer 和限速规则都没了，Requires 让 wgt-server 跟着重启并重新同步。
+Requires=wg-quick@wg0.service
 
 [Service]
 Type=simple
+# 按 server.json 同步 WG peer 和 tc 限速规则，需要 root 权限（"+" 不受下面的沙箱限制）。
+# 失败时（"-"）仍然启动桥接：限速规则出错不应该让所有人都连不上，错误留在 journal 里。
+ExecStartPre=-+/usr/bin/wgt-server sync -config /etc/wgt/server.json
 ExecStart=/usr/bin/wgt-server run -config /etc/wgt/server.json
-# add-peer 之后 systemctl reload wgt-server，热加载用户列表，不断开现有连接。
+# 手工改了 server.json 后 systemctl reload wgt-server 热加载用户（wgt-server user 命令会自动通知）。
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=2
@@ -18,6 +23,9 @@ ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# 管理 socket（top、user 命令）放在 /run/wgt-server，只有 root 能访问。
+RuntimeDirectory=wgt-server
+RuntimeDirectoryMode=0700
 
 [Install]
 WantedBy=multi-user.target

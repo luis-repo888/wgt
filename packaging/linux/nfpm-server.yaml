@@ -16,6 +16,25 @@ depends:
   - iptables
   - python3
 
+# 限速用 tc，包名在 deb 和 rpm 里不同。
+overrides:
+  deb:
+    depends:
+      - wireguard-tools
+      - nginx
+      - openssl
+      - iptables
+      - python3
+      - iproute2
+  rpm:
+    depends:
+      - wireguard-tools
+      - nginx
+      - openssl
+      - iptables
+      - python3
+      - iproute-tc
+
 contents:
   - src: ./bin/linux-amd64/wgt-server
     dst: /usr/bin/wgt-server
@@ -35,6 +54,9 @@ contents:
     dst: /usr/share/wgt/nginx/wgt.conf.template
   - src: ./deploy/nginx/site/
     dst: /usr/share/wgt/nginx/site/
+  # 上行限速要用 ifb 模块；默认参数会额外建出 ifb0、ifb1 两张用不到的网卡。
+  - src: ./packaging/linux/wgt-ifb.conf
+    dst: /usr/lib/modprobe.d/wgt-ifb.conf
 
 scripts:
   postinstall: ./packaging/linux/scripts/server-postinstall.sh

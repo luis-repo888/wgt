@@ -8,8 +8,8 @@ import (
 	"syscall"
 )
 
-// configPath 只允许 root 读写，里面有 WG 私钥和认证密钥。
-const configPath = "/etc/wgt/client.json"
+// configDir 只允许 root 读写，里面的服务器配置有 WG 私钥和认证密钥。
+const configDir = "/etc/wgt"
 
 // runService 在前台运行守护进程，由 systemd / launchd 负责拉起和重启；收到 SIGTERM 时断开隧道再退出。
 func runService(options serviceOptions) error {

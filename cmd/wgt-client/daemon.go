@@ -10,7 +10,6 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,18 +41,22 @@ const (
 	configFileMode = 0o600
 )
 
-var errNoConfig = errors.New("no client config imported yet")
+var errNoConfig = errors.New("no server imported yet")
+
+var errNoServerSelected = errors.New("several servers imported, specify which one to connect to")
 
 // daemon 持有当前隧道；所有状态变更在 mu 下串行处理，避免 GUI 连点导致重复建隧道。
+// 同一时间只连一台服务器，连接另一台时先断开当前的。
 type daemon struct {
-	configPath string
+	store *serverStore
 
 	mu      sync.Mutex
 	tunnel  *tunnel
 	lastErr error
 
-	// wantConnected 表示用户希望保持连接，watchdog 只在此时重建隧道。
+	// wantConnected 表示用户希望保持连接，watchdog 只在此时重建 wantServer 的隧道。
 	wantConnected bool
+	wantServer    string
 }
 
 // tunnel 是一次连接期间创建的资源，断开时按相反顺序释放。
@@ -61,13 +64,14 @@ type tunnel struct {
 	device       *device.Device
 	bind         *wsbind.Bind
 	restoreNet   netcfg.RestoreFunc
+	server       string
 	serverURL    string
 	addresses    []string
 	disconnected time.Time
 }
 
-func newDaemon(configPath string) *daemon {
-	return &daemon{configPath: configPath}
+func newDaemon(configDir string) *daemon {
+	return &daemon{store: newServerStore(configDir)}
 }
 
 // handle 实现 ipc.HandleFunc。
@@ -76,12 +80,14 @@ func (d *daemon) handle(ctx context.Context, req ipc.Request) ipc.Response {
 
 	switch req.Command {
 	case ipc.CommandConnect:
-		err = d.connect(ctx)
+		err = d.connect(ctx, req.Server)
 	case ipc.CommandDisconnect:
 		err = d.disconnect()
 	case ipc.CommandStatus:
 	case ipc.CommandImportConfig:
-		err = d.importConfig(req.Config)
+		err = d.importConfig(req.Server, req.Config)
+	case ipc.CommandRemoveServer:
+		err = d.removeServer(req.Server)
 	default:
 		err = fmt.Errorf("unknown command %q", req.Command)
 	}
@@ -94,29 +100,61 @@ func (d *daemon) handle(ctx context.Context, req ipc.Request) ipc.Response {
 	return resp
 }
 
-// connect 建立隧道；已连接时直接返回。
-func (d *daemon) connect(ctx context.Context) error {
+// connect 连接指定服务器，name 为空时连接上次的服务器；已经连着这台时直接返回，连着别的则先断开。
+func (d *daemon) connect(ctx context.Context, name string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.wantConnected = true
+	if name == "" {
+		name = d.defaultServerLocked()
+	}
 
-	if d.tunnel != nil {
+	if name == "" {
+		d.wantConnected = false
+		if servers, _ := d.store.list(); len(servers) > 1 {
+			return errNoServerSelected
+		}
+		return errNoConfig
+	}
+
+	if d.tunnel != nil && d.tunnel.server == name {
+		d.wantConnected = true
 		return nil
 	}
 
-	t, err := d.buildTunnel(ctx)
+	// 先确认目标配置可用再断开当前连接：输错名字不应该把正在用的隧道断掉。
+	if _, err := d.store.load(name); err != nil {
+		return err
+	}
+
+	if err := d.teardownLocked(); err != nil {
+		slog.Warn("teardown incomplete", "error", err)
+	}
+
+	d.wantConnected = true
+	d.wantServer = name
+
+	t, err := d.buildTunnel(ctx, name)
 	d.lastErr = err
 	if err != nil {
-		// 没有配置时重试没有意义，不交给 watchdog。
-		if errors.Is(err, errNoConfig) {
-			d.wantConnected = false
-		}
 		return err
 	}
 
 	d.tunnel = t
+	if err := d.store.setLastServer(name); err != nil {
+		slog.Warn("save last server failed", "error", err)
+	}
+
 	return nil
+}
+
+// defaultServerLocked 返回未指定名字时要连接的服务器：正在使用的，否则是上次连接的。
+func (d *daemon) defaultServerLocked() string {
+	if d.tunnel != nil {
+		return d.tunnel.server
+	}
+
+	return d.store.lastServer()
 }
 
 // disconnect 断开隧道并停止自动重建。
@@ -146,11 +184,8 @@ func (d *daemon) teardownLocked() error {
 }
 
 // buildTunnel 依次解析服务器地址、创建 TUN、启动 wireguard-go、应用网络配置；任一步失败都回滚。
-func (d *daemon) buildTunnel(ctx context.Context) (*tunnel, error) {
-	cfg, err := config.LoadClient(d.configPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, errNoConfig
-	}
+func (d *daemon) buildTunnel(ctx context.Context, name string) (*tunnel, error) {
+	cfg, err := d.store.load(name)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +234,7 @@ func (d *daemon) buildTunnel(ctx context.Context) (*tunnel, error) {
 		return nil, fmt.Errorf("configure network: %w", err)
 	}
 
-	slog.Info("tunnel up", "interface", interfaceName, "server", serverAddr.String())
+	slog.Info("tunnel up", "interface", interfaceName, "server", name, "addr", serverAddr.String())
 
 	addresses := make([]string, 0, len(cfg.Interface.Addresses))
 	for _, address := range cfg.Interface.Addresses {
@@ -210,6 +245,7 @@ func (d *daemon) buildTunnel(ctx context.Context) (*tunnel, error) {
 		device:     dev,
 		bind:       bind,
 		restoreNet: restoreNet,
+		server:     name,
 		serverURL:  cfg.Transport.URL,
 		addresses:  addresses,
 	}, nil
@@ -323,9 +359,16 @@ func (d *daemon) status() ipc.Status {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	servers, err := d.store.list()
+	if err != nil {
+		slog.Warn("list servers failed", "error", err)
+	}
+
 	status := ipc.Status{
 		State:     ipc.StateDisconnected,
-		HasConfig: fileExists(d.configPath),
+		HasConfig: len(servers) > 0,
+		Server:    d.defaultServerLocked(),
+		Servers:   servers,
 		Version:   version,
 	}
 
@@ -335,7 +378,7 @@ func (d *daemon) status() ipc.Status {
 	}
 
 	if d.tunnel == nil {
-		fillFromConfig(&status, d.configPath)
+		d.fillFromConfig(&status)
 		return status
 	}
 
@@ -367,9 +410,13 @@ func (d *daemon) status() ipc.Status {
 	return status
 }
 
-// fillFromConfig 在未连接时展示已导入配置的服务器和地址，配置无效时保持为空。
-func fillFromConfig(status *ipc.Status, configPath string) {
-	cfg, err := config.LoadClient(configPath)
+// fillFromConfig 在未连接时展示默认服务器的地址，配置无效时保持为空。
+func (d *daemon) fillFromConfig(status *ipc.Status) {
+	if status.Server == "" {
+		return
+	}
+
+	cfg, err := d.store.load(status.Server)
 	if err != nil {
 		return
 	}
@@ -429,31 +476,46 @@ func parseDeviceStats(uapi string) deviceStats {
 	return stats
 }
 
-// importConfig 校验 GUI 传来的配置，原子写入受保护的配置目录。
-func (d *daemon) importConfig(raw []byte) error {
-	if len(raw) == 0 {
-		return errors.New("empty config")
-	}
+// importConfig 校验 GUI 传来的配置并保存为一台服务器，name 为空时用域名命名，同名覆盖。
+// 覆盖的正好是当前连接的服务器时，新配置在下次连接时生效。
+func (d *daemon) importConfig(name string, raw []byte) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 
-	if _, err := config.ParseClient(raw); err != nil {
+	saved, err := d.store.save(name, raw)
+	if err != nil {
 		return err
 	}
 
-	if err := os.MkdirAll(filepath.Dir(d.configPath), configDirMode); err != nil {
+	slog.Info("server config imported", "server", saved)
+	return nil
+}
+
+// removeServer 删除一台服务器，正在使用的话先断开。
+func (d *daemon) removeServer(name string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if name == "" {
+		return errors.New("server name is required")
+	}
+
+	if d.wantServer == name {
+		d.wantConnected = false
+		d.lastErr = nil
+	}
+
+	if d.tunnel != nil && d.tunnel.server == name {
+		if err := d.teardownLocked(); err != nil {
+			slog.Warn("teardown incomplete", "error", err)
+		}
+	}
+
+	if err := d.store.remove(name); err != nil {
 		return err
 	}
 
-	tmpPath := d.configPath + ".tmp"
-	if err := os.WriteFile(tmpPath, raw, configFileMode); err != nil {
-		return err
-	}
-
-	if err := os.Rename(tmpPath, d.configPath); err != nil {
-		os.Remove(tmpPath)
-		return err
-	}
-
-	slog.Info("client config imported", "path", d.configPath)
+	slog.Info("server removed", "server", name)
 	return nil
 }
 
@@ -502,7 +564,7 @@ func (d *daemon) checkTunnel(ctx context.Context) {
 		}
 	}
 
-	t, err := d.buildTunnel(ctx)
+	t, err := d.buildTunnel(ctx, d.wantServer)
 	d.lastErr = err
 	if err != nil {
 		slog.Warn("rebuild tunnel failed", "error", err)

@@ -173,6 +173,70 @@ body {
   user-select: text;
 }
 
+.server-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.server-label,
+.field-label {
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+
+.server-controls {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.select,
+.input {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-small);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.select:focus-visible,
+.input:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.select:disabled {
+  opacity: 0.6;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.input {
+  user-select: text;
+}
+
+.hint {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+
+.hint[data-tone="warning"] {
+  color: var(--state-connecting);
+}
+
+.button.button-icon {
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-danger);
+}
+
 .message {
   margin: 0;
   padding: var(--space-2) var(--space-3);

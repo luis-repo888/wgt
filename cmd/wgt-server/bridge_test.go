@@ -49,16 +49,25 @@ func startUDPEcho(t *testing.T) netip.AddrPort {
 func startBridge(t *testing.T) *httptest.Server {
 	t.Helper()
 
+	server, _ := startBridgeWithState(t)
+	return server
+}
+
+// startBridgeWithState 同时返回 bridge，供需要检查会话登记表的测试使用。
+func startBridgeWithState(t *testing.T) (*httptest.Server, *bridge) {
+	t.Helper()
+
 	b := &bridge{
 		path:          testPath,
 		wireGuardAddr: startUDPEcho(t),
+		registry:      newSessionRegistry(),
 		now:           time.Now,
 	}
 	b.verifier.Store(auth.NewVerifier(map[string][]byte{"alice": testSecret}, time.Minute))
 
 	server := httptest.NewServer(b)
 	t.Cleanup(server.Close)
-	return server
+	return server, b
 }
 
 func wsURL(server *httptest.Server, path string) string {
@@ -232,6 +241,7 @@ func TestBindQueuesPacketsUntilConnected(t *testing.T) {
 	b := &bridge{
 		path:          testPath,
 		wireGuardAddr: startUDPEcho(t),
+		registry:      newSessionRegistry(),
 		now:           time.Now,
 	}
 	b.verifier.Store(auth.NewVerifier(map[string][]byte{"alice": testSecret}, time.Minute))
@@ -312,5 +322,65 @@ func TestBindDeliversBatchAcrossSmallReceives(t *testing.T) {
 		if !bytes.Equal(received[i], sent[i]) {
 			t.Fatalf("packet %d mismatch", i)
 		}
+	}
+}
+
+func TestBridgeCountsTrafficAndKicksRemovedUser(t *testing.T) {
+	server, b := startBridgeWithState(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	conn, err := transport.Dial(ctx, transport.DialConfig{
+		URL:      wsURL(server, testPath),
+		NewToken: signer("alice", testSecret),
+	})
+	if err != nil {
+		t.Fatalf("Dial() error = %v", err)
+	}
+	defer conn.Close()
+
+	const packetCount = 10
+	const packetSize = 1000
+	packet := bytes.Repeat([]byte{0x42}, packetSize)
+	for range packetCount {
+		if err := conn.WritePackets([][]byte{packet}); err != nil {
+			t.Fatalf("WritePackets() error = %v", err)
+		}
+	}
+
+	// 回显服务器把包原样发回，收齐后上下行计数都应是 10 * 1000 字节。
+	buf := make([]byte, transport.MaxMessageReadSize)
+	received := 0
+	for received < packetCount*packetSize {
+		n, err := conn.ReadMessage(buf)
+		if err != nil {
+			t.Fatalf("ReadMessage() error = %v", err)
+		}
+		rest := buf[:n]
+		for len(rest) > 0 {
+			var got []byte
+			got, rest, err = transport.NextRecord(rest)
+			if err != nil {
+				t.Fatalf("NextRecord() error = %v", err)
+			}
+			received += len(got)
+		}
+	}
+
+	stats := b.registry.snapshot()
+	if len(stats) != 1 || stats[0].ID != "alice" || len(stats[0].Sessions) != 1 {
+		t.Fatalf("snapshot = %+v, want one online session for alice", stats)
+	}
+	if stats[0].RxBytes != packetCount*packetSize || stats[0].TxBytes != packetCount*packetSize {
+		t.Fatalf("rx/tx = %d/%d, want %d", stats[0].RxBytes, stats[0].TxBytes, packetCount*packetSize)
+	}
+
+	if kicked := b.registry.kickRemovedUsers(map[string]bool{}); kicked != 1 {
+		t.Fatalf("kickRemovedUsers() = %d, want 1", kicked)
+	}
+
+	if _, err := conn.ReadMessage(buf); err == nil {
+		t.Fatal("ReadMessage() succeeded after kick, want connection closed")
 	}
 }

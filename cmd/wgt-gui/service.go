@@ -40,9 +40,9 @@ func (s *VPNService) Status() (ipc.Status, error) {
 	return callDaemon(ipc.Request{Command: ipc.CommandStatus}, quickCallTimeout)
 }
 
-// Connect 请求守护进程建立隧道。
-func (s *VPNService) Connect() (ipc.Status, error) {
-	return callDaemon(ipc.Request{Command: ipc.CommandConnect}, connectCallTimeout)
+// Connect 请求守护进程连接指定服务器；name 为空时连接上次的服务器，连着别的服务器时守护进程会先断开。
+func (s *VPNService) Connect(name string) (ipc.Status, error) {
+	return callDaemon(ipc.Request{Command: ipc.CommandConnect, Server: name}, connectCallTimeout)
 }
 
 // Disconnect 请求守护进程断开隧道。
@@ -50,16 +50,22 @@ func (s *VPNService) Disconnect() (ipc.Status, error) {
 	return callDaemon(ipc.Request{Command: ipc.CommandDisconnect}, quickCallTimeout)
 }
 
-// ImportConfig 把用户选择的配置文件内容交给守护进程校验并保存。
-func (s *VPNService) ImportConfig(content string) (ipc.Status, error) {
+// ImportConfig 把用户选择的配置文件内容交给守护进程校验并保存为名为 name 的服务器，同名覆盖。
+func (s *VPNService) ImportConfig(content string, name string) (ipc.Status, error) {
 	if !json.Valid([]byte(content)) {
 		return ipc.Status{}, errors.New("config file is not valid JSON")
 	}
 
 	return callDaemon(ipc.Request{
 		Command: ipc.CommandImportConfig,
+		Server:  name,
 		Config:  json.RawMessage(content),
 	}, quickCallTimeout)
+}
+
+// RemoveServer 删除一台服务器，正在连接的话守护进程会先断开。
+func (s *VPNService) RemoveServer(name string) (ipc.Status, error) {
+	return callDaemon(ipc.Request{Command: ipc.CommandRemoveServer, Server: name}, quickCallTimeout)
 }
 
 // AppInfo 返回界面版本和当前平台是否支持导出诊断包。

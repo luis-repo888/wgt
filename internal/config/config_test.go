@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -126,5 +127,87 @@ func TestDecodeCertPinAcceptsColonFormat(t *testing.T) {
 	colon := "00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF"
 	if _, err := DecodeCertPin(colon); err != nil {
 		t.Fatalf("DecodeCertPin() error = %v", err)
+	}
+}
+
+const testUserSecret = "c2VjcmV0LXNlY3JldC1zZWNyZXQtc2VjcmV0LTEyMzQ="
+
+func newTestServerConfig(users ...UserConfig) ServerConfig {
+	return ServerConfig{
+		ListenAddr:         "127.0.0.1:18080",
+		Path:               "/ws",
+		WireGuardAddr:      "127.0.0.1:51820",
+		TokenWindowSeconds: DefaultTokenWindowSeconds,
+		TunnelCIDR:         netip.MustParsePrefix("10.66.0.1/24"),
+		Users:              users,
+	}
+}
+
+func TestServerValidateUsers(t *testing.T) {
+	negative := -1
+	cases := map[string][]UserConfig{
+		"duplicate address": {
+			{ID: "a", Secret: testUserSecret, Address: netip.MustParsePrefix("10.66.0.2/32")},
+			{ID: "b", Secret: testUserSecret, Address: netip.MustParsePrefix("10.66.0.2/32")},
+		},
+		"outside tunnel": {
+			{ID: "a", Secret: testUserSecret, Address: netip.MustParsePrefix("10.99.0.2/32")},
+		},
+		"server address": {
+			{ID: "a", Secret: testUserSecret, Address: netip.MustParsePrefix("10.66.0.1/32")},
+		},
+		"not a host address": {
+			{ID: "a", Secret: testUserSecret, Address: netip.MustParsePrefix("10.66.0.0/24")},
+		},
+		"negative limit": {
+			{ID: "a", Secret: testUserSecret, LimitMbps: &negative},
+		},
+		"bad public key": {
+			{ID: "a", Secret: testUserSecret, PublicKey: "not-base64!"},
+		},
+	}
+
+	for name, users := range cases {
+		cfg := newTestServerConfig(users...)
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("%s: Validate() succeeded, want error", name)
+		}
+	}
+
+	ok := newTestServerConfig(
+		UserConfig{ID: "a", Secret: testUserSecret, Address: netip.MustParsePrefix("10.66.0.2/32")},
+		UserConfig{ID: "legacy", Secret: testUserSecret},
+	)
+	if err := ok.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+}
+
+func TestEffectiveLimitMbps(t *testing.T) {
+	zero := 0
+	five := 5
+
+	if got := (UserConfig{}).EffectiveLimitMbps(20); got != 20 {
+		t.Errorf("default = %d, want 20", got)
+	}
+	if got := (UserConfig{LimitMbps: &zero}).EffectiveLimitMbps(20); got != 0 {
+		t.Errorf("explicit unlimited = %d, want 0", got)
+	}
+	if got := (UserConfig{LimitMbps: &five}).EffectiveLimitMbps(20); got != 5 {
+		t.Errorf("override = %d, want 5", got)
+	}
+}
+
+func TestValidServerName(t *testing.T) {
+	for _, name := range []string{"sg", "vpn.example.com", "jp-1", "Tokyo_2"} {
+		if !ValidServerName(name) {
+			t.Errorf("ValidServerName(%q) = false", name)
+		}
+	}
+
+	for _, name := range []string{"", ".hidden", "../etc", "a/b", "has space", strings.Repeat("x", 65)} {
+		if ValidServerName(name) {
+			t.Errorf("ValidServerName(%q) = true", name)
+		}
 	}
 }

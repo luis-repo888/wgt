@@ -13,8 +13,8 @@ import (
 	"golang.org/x/sys/windows/svc"
 )
 
-// configPath 所在目录的 ACL 由安装程序设置为只允许 SYSTEM 和 Administrators 访问。
-const configPath = `C:\ProgramData\wgt\client.json`
+// configDir 的 ACL 由安装程序设置为只允许 SYSTEM 和 Administrators 访问。
+const configDir = `C:\ProgramData\wgt`
 
 // serviceName 与安装程序注册的服务名一致。
 const serviceName = "wgt-client"
@@ -42,7 +42,7 @@ func runService(options serviceOptions) error {
 
 // openLogFile 服务没有控制台，日志写到配置目录下的文件。
 func openLogFile() (*os.File, error) {
-	path := filepath.Join(filepath.Dir(configPath), logFileName)
+	path := filepath.Join(configDir, logFileName)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
