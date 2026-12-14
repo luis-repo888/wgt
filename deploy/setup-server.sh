@@ -8,7 +8,8 @@ readonly WGT_DIR="/etc/wgt"
 readonly WG_IFACE="wg0"
 readonly WG_CONF="/etc/wireguard/${WG_IFACE}.conf"
 readonly WG_PORT=51820
-readonly BACKEND_ADDR="127.0.0.1:18080"
+# 本机 18080 被占用时可以用 WGT_BACKEND_ADDR 换一个回环端口。
+readonly BACKEND_ADDR="${WGT_BACKEND_ADDR:-127.0.0.1:18080}"
 readonly SITE_ROOT="/var/www/wgt"
 readonly NGINX_SITE="/etc/nginx/sites-available/wgt.conf"
 readonly NGINX_LINK="/etc/nginx/sites-enabled/wgt.conf"
@@ -98,13 +99,18 @@ EOF
     )
 }
 
+# enable_kernel_tuning 开启转发；BBR + fq 会影响本机所有 TCP 连接，WGT_SKIP_BBR=1 时跳过。
 enable_kernel_tuning() {
-    modprobe tcp_bbr 2>/dev/null || true
-    cat >"${SYSCTL_FILE}" <<EOF
-net.ipv4.ip_forward = 1
+    echo "net.ipv4.ip_forward = 1" >"${SYSCTL_FILE}"
+
+    if [[ "${WGT_SKIP_BBR:-0}" != "1" ]]; then
+        modprobe tcp_bbr 2>/dev/null || true
+        cat >>"${SYSCTL_FILE}" <<EOF
 net.core.default_qdisc = fq
 net.ipv4.tcp_congestion_control = bbr
 EOF
+    fi
+
     sysctl -q -p "${SYSCTL_FILE}"
 }
 
@@ -152,6 +158,8 @@ main() {
     enable_kernel_tuning
     systemctl enable --now "wg-quick@${WG_IFACE}"
     systemctl enable --now wgt-server
+    # nginx 可能未启动或被禁用：先确保开机自启并运行，再加载新站点。
+    systemctl enable --now nginx
     systemctl reload nginx
 
     echo "done. add users with: wgt-server add-peer -address <ip/32> <user-id>" >&2

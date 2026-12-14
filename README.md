@@ -46,6 +46,8 @@ apt install ./wgt-server_0.1.0_amd64.deb
 # 2. 一键初始化：WireGuard、自签证书、nginx 站点、随机路径、BBR
 /usr/share/wgt/setup-server.sh vpn.example.com
 #    可选参数：隧道网段（默认 10.66.0.1/24），客户端 AllowedIPs（默认只走隧道网段；全局代理填 0.0.0.0/0）
+#    环境变量：WGT_BACKEND_ADDR 指定 wgt-server 监听的回环地址（默认 127.0.0.1:18080）；
+#              WGT_SKIP_BBR=1 不修改本机 TCP 拥塞控制
 
 # 3. 添加用户：生成客户端配置文件，并输出需要追加到 wg0.conf 的 [Peer] 段
 wgt-server add-peer -address 10.66.0.2/32 -out alice.json alice
