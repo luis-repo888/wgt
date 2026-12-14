@@ -19,14 +19,18 @@ import (
 )
 
 const (
-	// alpnHTTP11 是 WebSocket 握手需要的 ALPN；Chrome 为 WebSocket 单独建连时也只带 http/1.1。
-	alpnHTTP11 = "http/1.1"
+	// alpnHTTP2 是 HTTP/2 的 ALPN 标识。ClientHello 和 Chrome 一样同时提供 h2 和 http/1.1，
+	// 服务端（nginx 不开 http2）必须选 http/1.1，WebSocket 才能走 HTTP/1.1 升级。
+	alpnHTTP2 = "h2"
 
 	// chromeUserAgent 与 uTLS 模拟的 Chrome 版本一致，只出现在 TLS 内部，用于 nginx 日志看起来正常。
 	chromeUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
 )
 
 var ErrCertPinMismatch = errors.New("server certificate pin mismatch")
+
+// ErrServerNegotiatedHTTP2 表示服务端选了 h2，通常是 nginx 的 443 监听开了 http2。
+var ErrServerNegotiatedHTTP2 = errors.New("server negotiated h2; disable http2 on the nginx listener")
 
 // DialConfig 是客户端拨号参数。
 type DialConfig struct {
@@ -120,42 +124,20 @@ func dialTLS(ctx context.Context, addr string, serverName string, cfg DialConfig
 		},
 	}
 
-	spec, err := chromeHTTP11Spec()
-	if err != nil {
-		tcpConn.Close()
-		return nil, err
-	}
-
-	tlsConn := utls.UClient(tcpConn, tlsConfig, utls.HelloCustom)
-	if err := tlsConn.ApplyPreset(&spec); err != nil {
-		tcpConn.Close()
-		return nil, fmt.Errorf("apply tls preset: %w", err)
-	}
-
+	// 原样使用 uTLS 内置的 Chrome ClientHello（ALPN 为 h2,http/1.1），指纹与浏览器一致。
+	tlsConn := utls.UClient(tcpConn, tlsConfig, utls.HelloChrome_Auto)
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		tcpConn.Close()
 		return nil, fmt.Errorf("tls handshake: %w", err)
 	}
 
+	// 服务端选了 h2 时，后面的 HTTP/1.1 升级请求必然失败，提前给出明确原因。
+	if tlsConn.ConnectionState().NegotiatedProtocol == alpnHTTP2 {
+		tcpConn.Close()
+		return nil, ErrServerNegotiatedHTTP2
+	}
+
 	return tlsConn, nil
-}
-
-// chromeHTTP11Spec 取 uTLS 内置的 Chrome ClientHello，只把 ALPN 改为 http/1.1。
-// 如果保留 h2，nginx 会协商成 HTTP/2，WebSocket 的 HTTP/1.1 升级就会失败。
-func chromeHTTP11Spec() (utls.ClientHelloSpec, error) {
-	spec, err := utls.UTLSIdToSpec(utls.HelloChrome_Auto)
-	if err != nil {
-		return spec, fmt.Errorf("load chrome tls spec: %w", err)
-	}
-
-	for _, extension := range spec.Extensions {
-		alpn, ok := extension.(*utls.ALPNExtension)
-		if ok {
-			alpn.AlpnProtocols = []string{alpnHTTP11}
-		}
-	}
-
-	return spec, nil
 }
 
 // verifyPin 检查服务端叶子证书的 SPKI 指纹是否与 pin 一致。

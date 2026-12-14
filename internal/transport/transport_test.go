@@ -171,13 +171,22 @@ func TestDialUsesServerAddrOverride(t *testing.T) {
 	conn.Close()
 }
 
-func TestChromeSpecOnlyOffersHTTP11(t *testing.T) {
-	spec, err := chromeHTTP11Spec()
+func TestDialRejectsServerChoosingHTTP2(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	pin, err := SPKIPin(server.Certificate().Raw)
 	if err != nil {
-		t.Fatalf("chromeHTTP11Spec() error = %v", err)
+		t.Fatalf("SPKIPin() error = %v", err)
 	}
 
-	if len(spec.Extensions) == 0 {
-		t.Fatal("spec has no extensions")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, err = Dial(ctx, DialConfig{URL: wssURL(server), CertPin: pin})
+	if !errors.Is(err, ErrServerNegotiatedHTTP2) {
+		t.Fatalf("Dial() error = %v, want ErrServerNegotiatedHTTP2", err)
 	}
 }

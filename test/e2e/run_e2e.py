@@ -628,7 +628,7 @@ def check_wire_traffic(ctx: Context) -> None:
     ja4 = ja4_values[0] if ja4_values else ""
     ctx.record(
         "wire: ClientHello JA4 matches Chrome cipher fingerprint",
-        CHROME_JA4_CIPHER_HASH in ja4 and ja4.startswith("t13d"),
+        CHROME_JA4_CIPHER_HASH in ja4 and ja4.startswith("t13d") and ja4[8:10] == "h2",
         ja4,
     )
 
