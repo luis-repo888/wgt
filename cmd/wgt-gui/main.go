@@ -26,8 +26,8 @@ const (
 	appUniqueID = "com.wgt.vpn.gui"
 
 	windowWidth = 380
-	// 高度按内容收紧；Windows 多一条系统标题栏和底部的版本行，所以更高一些。
-	windowHeightDarwin  = 460
+	// 高度按内容收紧；macOS 用系统控件比例，控件更矮；Windows 多一条系统标题栏和底部的版本行。
+	windowHeightDarwin  = 400
 	windowHeightWindows = 490
 
 	// 登录自启后等待守护进程就绪的重试次数和间隔，合计约一分钟。

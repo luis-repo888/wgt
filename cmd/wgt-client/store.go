@@ -70,7 +70,7 @@ func (s *serverStore) list() ([]ipc.ServerSummary, error) {
 		if err != nil {
 			summary.Error = err.Error()
 		} else {
-			summary.ServerURL = cfg.Transport.URL
+			summarizeServer(&summary, cfg)
 		}
 		servers = append(servers, summary)
 	}
@@ -135,6 +135,28 @@ func (s *serverStore) remove(name string) error {
 
 	if s.readState().LastServer == name {
 		return s.setLastServer("")
+	}
+
+	return nil
+}
+
+// rename 把服务器从 oldName 改名为 newName，新名字已被占用时报错；同步更新上次连接的记录。
+// 先确认新名字可用再改，改名用 os.Rename，同一目录内是原子操作。
+func (s *serverStore) rename(oldName string, newName string) error {
+	if !config.ValidServerName(newName) {
+		return fmt.Errorf("invalid server name %q: use letters, digits, '.', '_' or '-'", newName)
+	}
+
+	if fileExists(s.serverPath(newName)) {
+		return fmt.Errorf("%w: %s", errServerExists, newName)
+	}
+
+	if err := os.Rename(s.serverPath(oldName), s.serverPath(newName)); err != nil {
+		return err
+	}
+
+	if s.readState().LastServer == oldName {
+		return s.setLastServer(newName)
 	}
 
 	return nil

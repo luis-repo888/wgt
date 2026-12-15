@@ -52,8 +52,18 @@
         <label class="server-label" for="server-select" data-i18n="server.label">服务器</label>
         <div class="server-controls">
           <div class="select-wrap">
-            <select id="server-select" class="select"></select>
+            <select id="server-select" class="select select-large"></select>
           </div>
+          <!-- 铅笔图标来自 Feather Icons（MIT） -->
+          <button id="edit-button" class="button button-icon" type="button"
+            data-i18n-aria-label="server.editLabel" data-i18n-title="server.editLabel"
+            aria-label="编辑所选服务器" title="编辑所选服务器">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20h9"></path>
+              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+            </svg>
+          </button>
           <!-- 垃圾桶图标来自 Feather Icons（MIT） -->
           <button id="remove-button" class="button button-icon" type="button"
             data-i18n-aria-label="server.removeLabel" data-i18n-title="server.removeLabel"
@@ -118,6 +128,49 @@
       <div class="dialog-actions">
         <button class="button" value="cancel" type="submit" formnovalidate data-i18n="action.cancel">取消</button>
         <button id="import-confirm" class="button button-primary" value="confirm" type="submit">添加</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 编辑服务器：只开放名称和路由；密钥、本机地址、URL 必须与服务端一致，只读展示 -->
+  <dialog id="edit-dialog" class="dialog dialog-wide" aria-labelledby="edit-title">
+    <form id="edit-form" method="dialog" novalidate>
+      <div>
+        <h2 id="edit-title" class="card-title" data-i18n="edit.title">编辑服务器</h2>
+        <!-- 服务器地址和本机地址必须与服务端一致，只读展示 -->
+        <p id="edit-meta" class="hint"></p>
+      </div>
+
+      <label class="field">
+        <span class="field-label" data-i18n="import.name">名称</span>
+        <input id="edit-name" class="input" type="text" maxlength="64" autocomplete="off" spellcheck="false" required
+          pattern="[A-Za-z0-9_\-][A-Za-z0-9._\-]*" aria-describedby="edit-name-error">
+        <span id="edit-name-error" class="field-error" hidden></span>
+      </label>
+
+      <fieldset class="field">
+        <legend class="field-label" data-i18n="edit.routes">路由</legend>
+        <div class="radio-group">
+          <label class="radio-row">
+            <input type="radio" name="edit-route-mode" value="all">
+            <span data-i18n="edit.routesAll">全部流量</span>
+          </label>
+          <label class="radio-row">
+            <input type="radio" name="edit-route-mode" value="custom">
+            <span data-i18n="edit.routesCustom">指定网段</span>
+          </label>
+        </div>
+        <textarea id="edit-routes" class="input textarea" rows="2" spellcheck="false"
+          data-i18n-aria-label="edit.routesCustom" aria-label="指定网段" aria-describedby="edit-routes-hint edit-routes-error"></textarea>
+        <span id="edit-routes-hint" class="hint" data-i18n="edit.routesHint">每行一个网段，例如 10.66.0.0/24</span>
+        <span id="edit-routes-error" class="field-error" hidden></span>
+      </fieldset>
+
+      <p id="edit-reconnect-hint" class="hint" data-tone="warning" data-i18n="edit.reconnectHint" hidden>保存后会重新连接</p>
+
+      <div class="dialog-actions">
+        <button class="button" value="cancel" type="submit" formnovalidate data-i18n="action.cancel">取消</button>
+        <button id="edit-confirm" class="button button-primary" value="confirm" type="submit" data-i18n="action.save">保存</button>
       </div>
     </form>
   </dialog>

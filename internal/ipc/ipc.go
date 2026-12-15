@@ -30,6 +30,7 @@ const (
 	CommandStatus       Command = "status"
 	CommandImportConfig Command = "import_config"
 	CommandRemoveServer Command = "remove_server"
+	CommandUpdateServer Command = "update_server"
 )
 
 // State 是隧道状态，GUI 按它展示加载/成功/错误。
@@ -51,12 +52,26 @@ type Request struct {
 
 	// Config 只在 import_config 时携带：GUI 以普通用户运行，由守护进程写入受保护目录。
 	Config json.RawMessage `json:"config,omitempty"`
+
+	// Edits 只在 update_server 时携带。
+	Edits *ServerEdits `json:"edits,omitempty"`
+}
+
+// ServerEdits 是编辑服务器时可以修改的字段：名称和路由，都只在客户端本地生效。
+// 密钥、本机地址、URL 和证书指纹必须与服务端一致，改了就连不上，所以不在这里。
+type ServerEdits struct {
+	Name       string   `json:"name"`
+	AllowedIPs []string `json:"allowed_ips"`
 }
 
 // ServerSummary 是一台已导入的服务器。
 type ServerSummary struct {
 	Name      string `json:"name"`
 	ServerURL string `json:"server_url,omitempty"`
+
+	// 以下字段供 GUI 的编辑对话框预填；配置读不出来时为空。
+	Addresses  []string `json:"addresses,omitempty"`
+	AllowedIPs []string `json:"allowed_ips,omitempty"`
 
 	// Error 非空表示这份配置读不出来，界面上仍然列出，方便用户删除。
 	Error string `json:"error,omitempty"`

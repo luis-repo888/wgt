@@ -71,6 +71,13 @@ func (s *VPNService) RemoveServer(name string) (ipc.Status, error) {
 	return callDaemon(ipc.Request{Command: ipc.CommandRemoveServer, Server: name}, quickCallTimeout)
 }
 
+// UpdateServer 编辑服务器 name 的路由，可以同时改名。
+// 正在使用的服务器会用新配置重连，所以超时按 connect 给。
+func (s *VPNService) UpdateServer(name string, edits ipc.ServerEdits) (ipc.Status, error) {
+	req := ipc.Request{Command: ipc.CommandUpdateServer, Server: name, Edits: &edits}
+	return callDaemon(req, connectCallTimeout)
+}
+
 // AppInfo 返回界面版本、运行平台，以及当前平台是否支持导出诊断包。
 func (s *VPNService) AppInfo() AppInfo {
 	return AppInfo{Version: version, SupportsDiagnostics: supportsDiagnostics(), Platform: runtime.GOOS}

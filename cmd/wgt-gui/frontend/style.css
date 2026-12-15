@@ -29,8 +29,9 @@
   --color-danger: #c62f37;
   --color-focus: #2f6fde;
 
-  /* macOS 隐藏标题栏后，交通灯按钮叠在内容左上角：这一行的高度和左侧留白 */
-  --titlebar-height: 52px;
+  /* macOS 隐藏标题栏后，交通灯按钮叠在内容左上角：这一行的高度和左侧留白。
+     高度取交通灯中心（距顶部约 20px）的两倍，标题和右侧按钮与交通灯在同一水平线上 */
+  --titlebar-height: 40px;
   --traffic-lights-width: 76px;
 
   --control-height: 36px;
@@ -60,6 +61,29 @@
     --state-connecting: #e0b23a;
     --state-error: #ef5b62;
     --state-disconnected: #a3a9b4;
+  }
+}
+
+/* macOS 用系统控件的比例（13pt 正文、22pt 常规控件、28pt 大号按钮），和原生 pop-up button 协调；
+   Windows 保持上面的默认值 */
+:root[data-platform="darwin"] {
+  --popup-background: #ffffff;
+  --popup-border: rgb(0 0 0 / 16%);
+
+  --font-size-small: 11px;
+  --font-size-body: 13px;
+  --font-size-title: 15px;
+
+  --radius-small: 5px;
+
+  --control-height: 22px;
+  --button-large-height: 28px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-platform="darwin"] {
+    --popup-background: rgb(255 255 255 / 12%);
+    --popup-border: rgb(255 255 255 / 10%);
   }
 }
 
@@ -102,9 +126,20 @@ body {
   padding-top: 0;
 }
 
+/* 标题像原生窗口标题一样在整个窗口水平居中：左右两列等宽，左列留给交通灯按钮，右列放状态和设置 */
 :root[data-platform="darwin"] .app-header {
+  display: grid;
+  grid-template-columns: minmax(var(--traffic-lights-width), 1fr) auto 1fr;
   min-height: var(--titlebar-height);
-  padding-left: var(--traffic-lights-width);
+}
+
+:root[data-platform="darwin"] .app-title {
+  grid-column: 2;
+}
+
+:root[data-platform="darwin"] .header-actions {
+  grid-column: 3;
+  justify-self: end;
 }
 
 /* Windows 用系统标题栏，里面已经有名称，内容区不再重复；标题行只剩右侧按钮，顶部留白相应减小 */
@@ -277,6 +312,63 @@ body {
   opacity: 0.6;
 }
 
+/* macOS：交给 WebKit 画系统原生的 pop-up button（白底、细阴影、蓝色双箭头），和其他 Mac 应用一致。
+   WebKit 只要发现作者设置了边框、背景等样式就会放弃原生外观，所以先把这些全部还原 */
+:root[data-platform="darwin"] .select {
+  all: revert;
+  flex: 1;
+  min-width: 0;
+}
+
+:root[data-platform="darwin"] .select-wrap::after {
+  display: none;
+}
+
+/* 服务器下拉框是主窗口的主控件，用大号尺寸（与“连接”按钮同高）。WebKit 的原生控件高度跟字号绑定，
+   加高就得放大文字，所以照 macOS pop-up button 的样子自己画：白底、细边框加淡阴影、右侧蓝底双箭头；
+   点开后仍是系统原生菜单。蓝色固定为系统默认强调色，不跟随用户在系统设置里改的强调色 */
+:root[data-platform="darwin"] .select.select-large {
+  appearance: none;
+  height: var(--button-large-height);
+  padding: 0 calc(var(--popup-arrow-size) + var(--space-3)) 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-small);
+  background: var(--popup-background) var(--popup-arrow) no-repeat right var(--space-1) center / var(--popup-arrow-size);
+  box-shadow: 0 0 0 0.5px var(--popup-border), 0 1px 1px rgb(0 0 0 / 8%);
+  color: var(--color-text);
+  font-size: var(--font-size-body);
+  cursor: default;
+
+  --popup-arrow-size: 18px;
+  --popup-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%23007aff'/%3E%3Cpath d='M5 6.5 8 3.5 11 6.5M5 9.5 8 12.5 11 9.5' fill='none' stroke='%23fff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+:root[data-platform="darwin"] .select.select-large:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--color-focus) 50%, transparent);
+  outline-offset: 0;
+}
+
+:root[data-platform="darwin"] .select.select-large:disabled {
+  opacity: 0.6;
+}
+
+:root[data-platform="darwin"] .server-controls {
+  align-items: center;
+}
+
+/* 原生 pop-up button 比自绘控件矮，带边框的图标按钮放在旁边显得突兀，改成无边框的工具栏样式 */
+:root[data-platform="darwin"] .server-controls .button-icon {
+  width: var(--button-large-height);
+  height: var(--button-large-height);
+  border-color: transparent;
+  background: none;
+}
+
+:root[data-platform="darwin"] .server-controls .button-icon:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--color-neutral);
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -297,7 +389,13 @@ body {
   color: var(--state-connecting);
 }
 
-/* 删除服务器：平时是不起眼的图标，悬停时才显示危险色；点击后仍有二次确认 */
+.hint[data-tone="error"],
+.field-error {
+  color: var(--state-error);
+  font-size: var(--font-size-small);
+}
+
+/* 下拉框旁的编辑、删除：平时是不起眼的图标；删除悬停时才显示危险色，点击后仍有二次确认 */
 .button.button-icon {
   display: inline-flex;
   align-items: center;
@@ -309,6 +407,10 @@ body {
 }
 
 .button.button-icon:hover:not(:disabled) {
+  color: var(--color-text);
+}
+
+#remove-button:hover:not(:disabled) {
   border-color: var(--color-danger);
   color: var(--color-danger);
 }
@@ -421,6 +523,27 @@ body {
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+}
+
+/* macOS 的按钮是常规字重、固定高度，不靠上下内边距撑高 */
+:root[data-platform="darwin"] .button:not(.button-link, .button-icon-only, .button-icon) {
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  font-weight: 400;
+}
+
+:root[data-platform="darwin"] .button-large:not(.button-link) {
+  height: var(--button-large-height);
+  font-weight: 500;
+}
+
+:root[data-platform="darwin"] .input:not(.textarea) {
+  height: var(--control-height);
+  padding: 0 var(--space-2);
+}
+
+:root[data-platform="darwin"] .textarea {
+  padding: var(--space-1) var(--space-2);
 }
 
 .button:focus-visible {
@@ -538,6 +661,53 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+/* 编辑对话框比其他对话框内容多：宽度随窗口，放不下时对话框内部滚动 */
+#edit-dialog {
+  width: calc(100vw - var(--space-4) * 2);
+  max-height: calc(100vh - var(--space-4) * 2);
+  overflow-y: auto;
+}
+
+fieldset.field {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+
+fieldset.field legend {
+  padding: 0;
+  margin-bottom: var(--space-1);
+}
+
+.radio-group {
+  display: flex;
+  gap: var(--space-4);
+}
+
+.radio-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: pointer;
+}
+
+.radio-row input {
+  margin: 0;
+  accent-color: var(--color-primary);
+}
+
+.textarea {
+  resize: none;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: var(--font-size-small);
+  line-height: 1.5;
+}
+
+.textarea:disabled {
+  opacity: 0.5;
 }
 
 .dialog-actions {

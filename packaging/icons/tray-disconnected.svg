@@ -1,4 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22">
-  <!-- 菜单栏模板图标：未连接，空心盾牌。只用黑色和透明度，颜色由 macOS 按菜单栏深浅色决定。 -->
-  <path d="M11 2.5 L17.7 5 V10.5 C17.7 15 14.8 18 11 19.5 C7.2 18 4.3 15 4.3 10.5 V5 Z" fill="none" stroke="#000" stroke-width="1.6" stroke-linejoin="round"/>
+  <!-- 菜单栏模板图标：未连接，与已连接同形状但整体变淡（参考 WireGuard macOS 客户端的 StatusBarIconDimmed）。
+       只用黑色和透明度，颜色由 macOS 按菜单栏深浅色决定。 -->
+  <defs>
+    <mask id="wave-cutout">
+      <rect width="22" height="22" fill="#fff"/>
+      <path d="M6.9 11.1 C8.5 8.6 9.4 8.6 11 11.1 C12.6 13.6 13.5 13.6 15.1 11.1"
+        fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round"/>
+    </mask>
+  </defs>
+  <path d="M11 2.5 L17.7 5 V10.5 C17.7 15 14.8 18 11 19.5 C7.2 18 4.3 15 4.3 10.5 V5 Z" fill="#000" stroke="#000" stroke-width="1.6" stroke-linejoin="round" mask="url(#wave-cutout)" opacity="0.35"/>
 </svg>

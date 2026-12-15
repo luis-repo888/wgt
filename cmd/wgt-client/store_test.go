@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -31,6 +32,16 @@ func testClientConfig(host string) []byte {
 }`)
 }
 
+// testSummary 是 testClientConfig 保存为 name 后在列表里的样子。
+func testSummary(name string, host string) ipc.ServerSummary {
+	return ipc.ServerSummary{
+		Name:       name,
+		ServerURL:  "wss://" + host + "/ws-abc",
+		Addresses:  []string{"10.66.0.2/32"},
+		AllowedIPs: []string{"10.66.0.0/24"},
+	}
+}
+
 func TestStoreSaveListLoad(t *testing.T) {
 	store := newServerStore(t.TempDir())
 
@@ -49,10 +60,10 @@ func TestStoreSaveListLoad(t *testing.T) {
 	}
 
 	want := []ipc.ServerSummary{
-		{Name: "jp", ServerURL: "wss://jp.example.com/ws-abc"},
-		{Name: "sg.example.com", ServerURL: "wss://sg.example.com/ws-abc"},
+		testSummary("jp", "jp.example.com"),
+		testSummary("sg.example.com", "sg.example.com"),
 	}
-	if len(servers) != len(want) || servers[0] != want[0] || servers[1] != want[1] {
+	if !reflect.DeepEqual(servers, want) {
 		t.Fatalf("list() = %+v, want %+v", servers, want)
 	}
 

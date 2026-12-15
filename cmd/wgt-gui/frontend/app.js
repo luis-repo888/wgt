@@ -8,6 +8,15 @@ const SETTINGS_SERVICE = "main.SettingsService";
 const POLL_INTERVAL_MS = 2000;
 const TOAST_DURATION_MS = 3000;
 
+// 窗口激活前这么短时间内有过点击，就认为焦点是用户点出来的，不收回。
+const ACTIVATION_CLICK_WINDOW_MS = 500;
+
+// “全部流量”就是一条默认路由；守护进程会把它拆成两条 /1 并排除到服务器本身的路由。
+const ALL_TRAFFIC_ROUTE = "0.0.0.0/0";
+
+// 从“全部流量”切回“指定网段”时，用本机地址所在的 /24 作为建议值（服务端默认隧道网段是 /24）。
+const SUGGESTED_PREFIX_LENGTH = 24;
+
 // 状态胶囊能显示的状态，文案 key 为 state.<状态>。
 const KNOWN_STATES = ["loading", "unavailable", "disconnected", "connecting", "connected", "error"];
 
@@ -21,6 +30,7 @@ const elements = {
   retryButton: document.getElementById("retry-button"),
   serverSelect: document.getElementById("server-select"),
   removeButton: document.getElementById("remove-button"),
+  editButton: document.getElementById("edit-button"),
   server: document.getElementById("detail-server"),
   serverRow: document.getElementById("detail-server-row"),
   address: document.getElementById("detail-address"),
@@ -37,6 +47,14 @@ const elements = {
   importHint: document.getElementById("import-hint"),
   importConfirm: document.getElementById("import-confirm"),
   removeDialog: document.getElementById("remove-dialog"),
+  editDialog: document.getElementById("edit-dialog"),
+  editForm: document.getElementById("edit-form"),
+  editName: document.getElementById("edit-name"),
+  editNameError: document.getElementById("edit-name-error"),
+  editMeta: document.getElementById("edit-meta"),
+  editRoutes: document.getElementById("edit-routes"),
+  editRoutesError: document.getElementById("edit-routes-error"),
+  editReconnectHint: document.getElementById("edit-reconnect-hint"),
   removeText: document.getElementById("remove-text"),
   toast: document.getElementById("toast"),
   settingsButton: document.getElementById("settings-button"),
@@ -89,6 +107,7 @@ const FRIENDLY_ERRORS = [
   ["several servers imported", "error.selectServer"],
   ["server not found", "error.serverNotFound"],
   ["invalid server name", "error.invalidName"],
+  ["server already exists", "error.serverExists"],
 ];
 
 function friendlyError(message) {
@@ -254,6 +273,7 @@ function renderStatus(status) {
   setPill(status.state);
   elements.serverSelect.disabled = false;
   elements.removeButton.disabled = !selectedServer;
+  elements.editButton.disabled = !selectedServer;
 
   // 连接中时的错误是“正在重试”的提示，用警告色；失败状态用错误色。
   if (status.state === "connecting") {
@@ -299,12 +319,13 @@ async function refresh() {
   }
 }
 
-// runAction 执行一个操作：期间禁用按钮并显示进行中的文字，结束后立即刷新状态。
+// runAction 执行一个操作：期间禁用按钮并显示进行中的文字，结束后立即刷新状态；返回操作是否成功。
 async function runAction(label, action) {
   pendingAction = label;
   elements.toggleButton.disabled = true;
   elements.serverSelect.disabled = true;
   elements.removeButton.disabled = true;
+  elements.editButton.disabled = true;
   elements.toggleButton.textContent = label;
   setPill("connecting");
   showMessage("");
@@ -316,16 +337,17 @@ async function runAction(label, action) {
     if (isDaemonUnavailable(message)) {
       pendingAction = null;
       renderUnavailable(message);
-      return;
+      return false;
     }
     pendingAction = null;
     await refresh();
     showMessage(friendlyError(message), "error");
-    return;
+    return false;
   }
 
   pendingAction = null;
   await refresh();
+  return true;
 }
 
 // onToggle 断开正在使用的服务器，或者连接（切换到）下拉框选中的服务器。
@@ -440,6 +462,186 @@ async function onRemoveClicked() {
   }
 }
 
+// isValidIPv4 只接受点分十进制的四段 0–255，不接受前导零以外的写法。
+function isValidIPv4(value) {
+  const parts = value.split(".");
+  if (parts.length !== 4) {
+    return false;
+  }
+  return parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+}
+
+// isValidIPv6 借助 URL 解析器校验，省得手写 IPv6 的各种缩写规则。
+function isValidIPv6(value) {
+  if (!value.includes(":")) {
+    return false;
+  }
+  try {
+    new URL(`http://[${value}]/`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isValidAddress(value) {
+  return isValidIPv4(value) || isValidIPv6(value);
+}
+
+// isValidPrefix 接受 “地址/前缀长度” 或单个地址（守护进程按 /32、/128 处理）。
+function isValidPrefix(value) {
+  const [address, length, ...rest] = value.split("/");
+  if (rest.length > 0 || !isValidAddress(address)) {
+    return false;
+  }
+  if (length === undefined) {
+    return true;
+  }
+
+  const maxLength = address.includes(":") ? 128 : 32;
+  return /^\d{1,3}$/.test(length) && Number(length) <= maxLength;
+}
+
+function splitList(text, separator) {
+  return text
+    .split(separator)
+    .map((item) => item.trim())
+    .filter((item) => item !== "");
+}
+
+function isAllTraffic(routes) {
+  return routes.includes(ALL_TRAFFIC_ROUTE);
+}
+
+// suggestedRoutes 用第一个 IPv4 本机地址所在的 /24 网段作为“指定网段”的建议值。
+function suggestedRoutes(addresses) {
+  const ipv4 = (addresses ?? []).map((address) => address.split("/")[0]).find(isValidIPv4);
+  if (!ipv4) {
+    return "";
+  }
+
+  const parts = ipv4.split(".");
+  parts[3] = "0";
+  return `${parts.join(".")}/${SUGGESTED_PREFIX_LENGTH}`;
+}
+
+function routeModeInputs() {
+  return document.querySelectorAll('input[name="edit-route-mode"]');
+}
+
+function selectedRouteMode() {
+  return [...routeModeInputs()].find((input) => input.checked)?.value ?? "custom";
+}
+
+// updateRouteMode 选“全部流量”时禁用网段输入框；切回“指定网段”且输入框为空时填入建议值。
+function updateRouteMode() {
+  const isCustom = selectedRouteMode() === "custom";
+  elements.editRoutes.disabled = !isCustom;
+  if (isCustom && elements.editRoutes.value.trim() === "") {
+    elements.editRoutes.value = suggestedRoutes(elements.editRoutes.dataset.addresses?.split(","));
+  }
+  setFieldError(elements.editRoutesError, "");
+}
+
+function setFieldError(element, text) {
+  element.textContent = text;
+  element.hidden = !text;
+}
+
+// fillEditForm 用一台服务器的配置填充路由和只读信息。
+function fillEditForm(server) {
+  const routes = server.allowed_ips ?? [];
+  const addresses = server.addresses ?? [];
+  const isAll = isAllTraffic(routes);
+
+  for (const input of routeModeInputs()) {
+    input.checked = input.value === (isAll ? "all" : "custom");
+  }
+  elements.editRoutes.dataset.addresses = addresses.join(",");
+  elements.editRoutes.value = isAll ? "" : routes.join("\n");
+  const host = server.server_url ? hostOf(server.server_url) : "—";
+  elements.editMeta.textContent = `${host} · ${addresses.join(", ") || "—"}`;
+
+  updateRouteMode();
+}
+
+// validateEditForm 校验所有字段并在字段下方提示；全部通过时返回要提交的 edits，否则返回 null。
+function validateEditForm(originalName) {
+  let isValid = true;
+
+  const name = elements.editName.value.trim();
+  let nameError = "";
+  if (!elements.editName.checkValidity()) {
+    nameError = t("edit.invalidName");
+  } else if (name !== originalName && lastStatus?.servers?.some((server) => server.name === name)) {
+    nameError = t("edit.nameTaken");
+  }
+  setFieldError(elements.editNameError, nameError);
+  isValid &&= !nameError;
+
+  let routes = [ALL_TRAFFIC_ROUTE];
+  let routeError = "";
+  if (selectedRouteMode() === "custom") {
+    routes = splitList(elements.editRoutes.value, /\n/);
+    const invalidRoute = routes.find((route) => !isValidPrefix(route));
+    if (routes.length === 0) {
+      routeError = t("edit.noRoute");
+    } else if (invalidRoute) {
+      routeError = t("edit.invalidRoute", { value: invalidRoute });
+    }
+  }
+  setFieldError(elements.editRoutesError, routeError);
+  isValid &&= !routeError;
+
+  if (!isValid) {
+    return null;
+  }
+  return { name, allowed_ips: routes };
+}
+
+// onEditClicked 打开编辑对话框；校验不通过时对话框保持打开（见 onEditSubmit），保存成功后选中改名后的服务器。
+async function onEditClicked() {
+  const name = selectedServer;
+  const server = lastStatus?.servers?.find((candidate) => candidate.name === name);
+  if (!server) {
+    return;
+  }
+
+  elements.editName.value = name;
+  elements.editName.dataset.originalName = name;
+  setFieldError(elements.editNameError, "");
+  fillEditForm(server);
+  elements.editReconnectHint.hidden = !(name === lastStatus?.server && isActiveState(lastStatus?.state));
+
+  if ((await openDialog(elements.editDialog)) !== "confirm") {
+    return;
+  }
+
+  const edits = validateEditForm(name);
+  selectedServer = edits.name;
+  const isSaved = await runAction(t("edit.saving"), () => callService("UpdateServer", name, edits));
+  if (isSaved) {
+    showToast(t("edit.done", { name: edits.name }));
+    return;
+  }
+
+  // 失败时守护进程没有改名，选中项退回原名。
+  selectedServer = name;
+  if (lastStatus) {
+    renderStatus(lastStatus);
+  }
+}
+
+// onEditSubmit 点“保存”时先校验，不通过就阻止对话框关闭；点“取消”直接关闭。
+function onEditSubmit(event) {
+  if (event.submitter?.value !== "confirm") {
+    return;
+  }
+  if (!validateEditForm(elements.editName.dataset.originalName)) {
+    event.preventDefault();
+  }
+}
+
 async function loadAppInfo() {
   try {
     const info = await callService("AppInfo");
@@ -537,6 +739,11 @@ elements.settingsButton.addEventListener("click", onSettingsClicked);
 elements.settingLaunch.addEventListener("change", updateConnectSetting);
 elements.serverSelect.addEventListener("change", onServerSelected);
 elements.removeButton.addEventListener("click", onRemoveClicked);
+elements.editButton.addEventListener("click", onEditClicked);
+elements.editForm.addEventListener("submit", onEditSubmit);
+for (const input of routeModeInputs()) {
+  input.addEventListener("change", updateRouteMode);
+}
 elements.importName.addEventListener("input", updateImportHint);
 elements.exportButton.addEventListener("click", onExport);
 elements.retryButton.addEventListener("click", () => {
@@ -548,6 +755,24 @@ for (const button of document.querySelectorAll(".import-button")) {
   button.addEventListener("click", onImportClicked);
 }
 elements.configInput.addEventListener("change", onConfigSelected);
+
+// 窗口每次激活（比如从菜单栏打开主窗口），WebKit 都会把焦点交给第一个可聚焦元素并画出键盘焦点框，
+// 看起来像某个按钮一直被选中。激活不是由点击引起时收回这个焦点；之后用 Tab 键操作时焦点框照常显示。
+let lastPointerDownAt = 0;
+
+document.addEventListener("pointerdown", () => {
+  lastPointerDownAt = Date.now();
+}, { capture: true });
+
+window.addEventListener("focus", () => {
+  setTimeout(() => {
+    const isFromClick = Date.now() - lastPointerDownAt < ACTIVATION_CLICK_WINDOW_MS;
+    const isDialogOpen = document.querySelector("dialog[open]") !== null;
+    if (!isFromClick && !isDialogOpen && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  }, 0);
+});
 
 loadSettings();
 loadAppInfo();

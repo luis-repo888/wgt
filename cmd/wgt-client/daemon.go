@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -88,6 +89,8 @@ func (d *daemon) handle(ctx context.Context, req ipc.Request) ipc.Response {
 		err = d.importConfig(req.Server, req.Config)
 	case ipc.CommandRemoveServer:
 		err = d.removeServer(req.Server)
+	case ipc.CommandUpdateServer:
+		err = d.updateServer(ctx, req.Server, req.Edits)
 	default:
 		err = fmt.Errorf("unknown command %q", req.Command)
 	}
@@ -127,6 +130,11 @@ func (d *daemon) connect(ctx context.Context, name string) error {
 		return err
 	}
 
+	return d.connectLocked(ctx, name)
+}
+
+// connectLocked 断开当前隧道，再用 name 的配置建立新隧道；调用方已确认配置存在。
+func (d *daemon) connectLocked(ctx context.Context, name string) error {
 	if err := d.teardownLocked(); err != nil {
 		slog.Warn("teardown incomplete", "error", err)
 	}
@@ -517,6 +525,59 @@ func (d *daemon) removeServer(name string) error {
 
 	slog.Info("server removed", "server", name)
 	return nil
+}
+
+// updateServer 编辑一台服务器的路由，可以同时改名；这台服务器正在使用时，保存后用新配置重连。
+func (d *daemon) updateServer(ctx context.Context, name string, edits *ipc.ServerEdits) error {
+	if name == "" || edits == nil {
+		return errors.New("server name and edits are required")
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	cfg, err := d.store.load(name)
+	if err != nil {
+		return err
+	}
+
+	if err := applyServerEdits(cfg, *edits); err != nil {
+		return err
+	}
+
+	edited, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	// 先改名再写内容：改名会检查新名字是否被占用，失败时什么都没动。
+	newName := strings.TrimSpace(edits.Name)
+	if newName == "" {
+		newName = name
+	}
+
+	if newName != name {
+		if err := d.store.rename(name, newName); err != nil {
+			return err
+		}
+	}
+
+	if _, err := d.store.save(newName, edited); err != nil {
+		return err
+	}
+
+	slog.Info("server updated", "server", newName, "previous_name", name)
+
+	if d.wantServer == name {
+		d.wantServer = newName
+	}
+
+	isInUse := d.tunnel != nil && d.tunnel.server == name
+	if !isInUse {
+		return nil
+	}
+
+	return d.connectLocked(ctx, newName)
 }
 
 // watchdog 在 WSS 长时间连不上时整体重建隧道，直到 ctx 结束。

@@ -83,7 +83,7 @@ wgt-server top                   # 每秒刷新每个在线用户的隧道地址
 
 macOS 需要 13（Ventura）及以上。日志在 `/var/log/wgt-client.log`（守护进程）和 `~/Library/Logs/wgt-gui.log`（菜单栏界面），满 10 MB 自动轮转。卸载：`sudo /usr/local/share/wgt/uninstall.sh`，加 `--purge` 同时删除配置和私钥。
 
-客户端可以导入多台服务器（比如新加坡一台、日本一台），同一时间只连一台，可以随时切换；界面里用下拉框选择，切换时自动断开当前连接。
+客户端可以导入多台服务器（比如新加坡一台、日本一台），同一时间只连一台，可以随时切换；界面里用下拉框选择，切换时自动断开当前连接。下拉框旁的铅笔按钮可以编辑所选服务器的名称和路由（全部流量，或指定网段）；密钥、本机地址和服务器地址必须与服务端一致，不能在客户端修改。编辑正在使用的服务器，保存后会自动重连。
 
 界面右上角的齿轮是设置，每个用户各自保存（Windows 在 `%AppData%\wgt\gui.json`，macOS 在 `~/Library/Application Support/wgt/gui.json`）：
 
