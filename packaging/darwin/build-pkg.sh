@@ -96,7 +96,7 @@ main() {
         version="$("${REPO_ROOT}/packaging/version.sh")"
     fi
 
-    local output="${REPO_ROOT}/dist/wgt-${version}-darwin-amd64.pkg"
+    local output="${REPO_ROOT}/dist/wgt-client-${version}-macos-intel.pkg"
 
     work_dir="$(mktemp -d)"
     trap 'rm -rf "${work_dir:?}"' EXIT

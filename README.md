@@ -80,8 +80,8 @@ wgt-server top                   # 每秒刷新每个在线用户的隧道地址
 | 平台 | 安装 | 使用 |
 |---|---|---|
 | Linux | `apt install ./wgt-client_*.deb` 或 `dnf install ./wgt-client-*.rpm` | `sudo wgt-client import alice.json && sudo systemctl start wgt-client`，开机自动连接 |
-| Windows | 运行 `wgt-setup-*.exe` | 托盘图标 → 打开主窗口 → 导入配置 → 连接 |
-| macOS Intel | 安装 `wgt-*.pkg` | 菜单栏图标 → 打开主窗口 → 导入配置 → 连接 |
+| Windows | 运行 `wgt-client-*-windows-x64-setup.exe` | 托盘图标 → 打开主窗口 → 导入配置 → 连接 |
+| macOS Intel | 安装 `wgt-client-*-macos-intel.pkg` | 菜单栏图标 → 打开主窗口 → 导入配置 → 连接 |
 
 macOS 需要 13（Ventura）及以上。日志在 `/var/log/wgt-client.log`（守护进程）和 `~/Library/Logs/wgt-gui.log`（菜单栏界面），满 10 MB 自动轮转。卸载：`sudo /usr/local/share/wgt/uninstall.sh`，加 `--purge` 同时删除配置和私钥。
 

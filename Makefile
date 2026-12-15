@@ -61,7 +61,7 @@ $(WINTUN_DLL):
 package-windows: build-windows $(WINTUN_DLL)
 	mkdir -p $(DIST)
 	makensis -V2 -WX -DVERSION=$(VERSION) -DBIN_DIR=../../$(BIN)/windows-amd64 \
-		-DOUT_FILE=../../$(DIST)/wgt-setup-$(VERSION)-windows-amd64.exe packaging/windows/installer.nsi
+		-DOUT_FILE=../../$(DIST)/wgt-client-$(VERSION)-windows-x64-setup.exe packaging/windows/installer.nsi
 
 fmt:
 	gofmt -l -w .
