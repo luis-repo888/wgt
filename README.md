@@ -64,7 +64,7 @@ wgt-server user add [-limit 20] [-address 10.66.0.9/32] [-out bob.json] bob   # 
 wgt-server user del bob          # 删除：peer 被移除，在线连接立即断开，旧配置失效
 wgt-server user limit bob 20     # 单用户限速 20 Mbit/s（上下行各自）；0 = 不限；default = 用全局默认
 wgt-server user list             # 地址、限额、在线连接数、本次启动以来的流量
-wgt-server top                   # 每秒刷新每个在线用户的实时上下行速率，Ctrl+C 退出
+wgt-server top                   # 每秒刷新每个在线用户的隧道地址和实时上下行速率，Ctrl+C 退出
 ```
 
 全局默认限额是 `server.json` 里的 `default_limit_mbps`（0 = 不限），改完执行 `wgt-server sync` 生效（不断开在线用户）。

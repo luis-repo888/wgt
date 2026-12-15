@@ -1,9 +1,12 @@
 package main
 
 import (
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
+
+	"wgt/internal/config"
 )
 
 func TestBuildTopRowsComputesRates(t *testing.T) {
@@ -16,7 +19,7 @@ func TestBuildTopRowsComputesRates(t *testing.T) {
 		{ID: "bob", TxBytes: 100},
 	}
 
-	rows := buildTopRows(prev, cur, time.Second, now)
+	rows := buildTopRows(prev, cur, nil, time.Second, now)
 	if len(rows) != 1 {
 		t.Fatalf("got %d rows, want only the online user", len(rows))
 	}
@@ -33,7 +36,7 @@ func TestBuildTopRowsHandlesCounterReset(t *testing.T) {
 	prev := []UserStats{{ID: "alice", TxBytes: 1000, Sessions: session}}
 	cur := []UserStats{{ID: "alice", TxBytes: 10, Sessions: session}}
 
-	rows := buildTopRows(prev, cur, time.Second, now)
+	rows := buildTopRows(prev, cur, nil, time.Second, now)
 	if rows[0].downBps != 0 {
 		t.Fatalf("downBps = %v, want 0 after counter reset", rows[0].downBps)
 	}
@@ -50,11 +53,46 @@ func TestRenderTop(t *testing.T) {
 		},
 	}}
 
-	out := renderTop(nil, cur, time.Second, now)
-	for _, want := range []string{"online users: 1", "alice", "203.0.113.5 (+1)", "1m0s", "1.0 MiB"} {
+	addresses := map[string]string{"alice": "10.66.0.2"}
+	out := renderTop(nil, cur, addresses, time.Second, now)
+	for _, want := range []string{"online users: 1", "ADDRESS", "alice", "10.66.0.2", "203.0.113.5 (+1)", "1m0s", "1.0 MiB"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output does not contain %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestBuildTopRowsMarksUnknownAddress(t *testing.T) {
+	now := time.Now()
+	session := []SessionStats{{Remote: "x", Started: now}}
+	cur := []UserStats{
+		{ID: "alice", Sessions: session},
+		{ID: "ghost", Sessions: session},
+	}
+
+	rows := buildTopRows(nil, cur, map[string]string{"alice": "10.66.0.2"}, time.Second, now)
+	got := map[string]string{}
+	for _, row := range rows {
+		got[row.id] = row.address
+	}
+
+	if got["alice"] != "10.66.0.2" || got["ghost"] != unknownAddress {
+		t.Fatalf("addresses = %v, want alice=10.66.0.2 and ghost=%s", got, unknownAddress)
+	}
+}
+
+func TestUserAddressesDropsPrefixLength(t *testing.T) {
+	cfg := &config.ServerConfig{Users: []config.UserConfig{
+		{ID: "alice", Address: netip.MustParsePrefix("10.66.0.2/32")},
+		{ID: "noaddr"},
+	}}
+
+	addresses := userAddresses(cfg)
+	if addresses["alice"] != "10.66.0.2" {
+		t.Errorf("alice = %q, want 10.66.0.2", addresses["alice"])
+	}
+	if _, found := addresses["noaddr"]; found {
+		t.Errorf("user without address should be absent, got %q", addresses["noaddr"])
 	}
 }
 
