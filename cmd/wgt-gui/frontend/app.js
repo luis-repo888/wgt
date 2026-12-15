@@ -22,6 +22,7 @@ const elements = {
   serverSelect: document.getElementById("server-select"),
   removeButton: document.getElementById("remove-button"),
   server: document.getElementById("detail-server"),
+  serverRow: document.getElementById("detail-server-row"),
   address: document.getElementById("detail-address"),
   traffic: document.getElementById("detail-traffic"),
   handshake: document.getElementById("detail-handshake"),
@@ -55,6 +56,9 @@ let selectedServer = null;
 
 // 界面自身的版本，启动时读取一次；服务版本随每次状态查询更新。
 let guiVersion = null;
+
+// 运行平台（darwin / windows），决定标题栏布局和版本显示位置。
+let platform = null;
 
 // 设置对话框打开时读取到的设置，保存时在它的基础上修改。
 let currentSettings = null;
@@ -151,7 +155,9 @@ function showToast(text) {
 }
 
 // renderVersion 显示界面和服务的版本；两者都已知且不同时提示重新安装（多半是升级没装完整）。
+// macOS 的版本信息在菜单栏的“关于”面板里，主窗口不显示。
 function renderVersion(daemonVersion) {
+  elements.versionText.hidden = platform === "darwin";
   if (!guiVersion) {
     return;
   }
@@ -233,7 +239,9 @@ function renderStatus(status) {
   const isActive = isActiveState(status.state);
   const isSelectedCurrent = selectedServer === status.server;
   const selected = status.servers?.find((server) => server.name === selectedServer);
-  elements.server.textContent = selected?.server_url ? hostOf(selected.server_url) : "—";
+  const host = selected?.server_url ? hostOf(selected.server_url) : "—";
+  elements.server.textContent = host;
+  elements.serverRow.hidden = host === selectedServer;
   elements.address.textContent = (isSelectedCurrent && status.addresses?.join(", ")) || "—";
   elements.traffic.textContent =
     isSelectedCurrent && isActive ? `${formatBytes(status.rx_bytes)} / ${formatBytes(status.tx_bytes)}` : "—";
@@ -436,6 +444,8 @@ async function loadAppInfo() {
   try {
     const info = await callService("AppInfo");
     guiVersion = info.version;
+    platform = info.platform;
+    document.documentElement.dataset.platform = platform;
     elements.exportButton.hidden = !info.supports_diagnostics;
     renderVersion(lastStatus?.version);
   } catch (error) {

@@ -13,6 +13,12 @@ type trayText struct {
 	versionFmt string
 	quit       string
 
+	// 关于面板（只在 macOS 上有）的菜单项和说明文字。
+	about             string
+	daemonVersionFmt  string
+	daemonUnavailable string
+	versionMismatch   string
+
 	stateConnected    string
 	stateConnecting   string
 	stateError        string
@@ -29,6 +35,11 @@ var trayTexts = map[Language]trayText{
 		versionFmt: "版本 %s",
 		quit:       "退出界面",
 
+		about:             "关于 wgt VPN",
+		daemonVersionFmt:  "后台服务版本 %s",
+		daemonUnavailable: "后台服务未运行，无法读取版本",
+		versionMismatch:   "界面与后台服务版本不一致，请重新安装。",
+
 		stateConnected:    "已连接",
 		stateConnecting:   "正在连接",
 		stateError:        "连接异常",
@@ -41,6 +52,11 @@ var trayTexts = map[Language]trayText{
 		openLogs:   "Open Logs",
 		versionFmt: "Version %s",
 		quit:       "Quit",
+
+		about:             "About wgt VPN",
+		daemonVersionFmt:  "Service version %s",
+		daemonUnavailable: "Service is not running, version unknown",
+		versionMismatch:   "App and service versions differ, please reinstall.",
 
 		stateConnected:    "Connected",
 		stateConnecting:   "Connecting",

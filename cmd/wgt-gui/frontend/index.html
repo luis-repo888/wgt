@@ -51,15 +51,25 @@
       <div class="server-picker">
         <label class="server-label" for="server-select" data-i18n="server.label">服务器</label>
         <div class="server-controls">
-          <select id="server-select" class="select"></select>
-          <button id="remove-button" class="button button-icon" type="button" data-i18n="server.remove"
+          <div class="select-wrap">
+            <select id="server-select" class="select"></select>
+          </div>
+          <!-- 垃圾桶图标来自 Feather Icons（MIT） -->
+          <button id="remove-button" class="button button-icon" type="button"
             data-i18n-aria-label="server.removeLabel" data-i18n-title="server.removeLabel"
-            aria-label="删除所选服务器" title="删除所选服务器">删除</button>
+            aria-label="删除所选服务器" title="删除所选服务器">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+            </svg>
+          </button>
         </div>
       </div>
 
       <dl class="details">
-        <div class="detail-row">
+        <!-- 服务器名称就是域名时这一行是重复信息，由 app.js 隐藏 -->
+        <div id="detail-server-row" class="detail-row">
           <dt data-i18n="detail.server">地址</dt>
           <dd id="detail-server">—</dd>
         </div>
@@ -141,12 +151,14 @@
       </div>
       <label class="field">
         <span class="field-label" data-i18n="settings.language">语言</span>
-        <select id="setting-language" class="select">
-          <option value="system" data-i18n="settings.languageSystem">跟随系统</option>
-          <!-- 语言名用各自的写法，切换前后都认得出 -->
-          <option value="zh">中文</option>
-          <option value="en">English</option>
-        </select>
+        <span class="select-wrap">
+          <select id="setting-language" class="select">
+            <option value="system" data-i18n="settings.languageSystem">跟随系统</option>
+            <!-- 语言名用各自的写法，切换前后都认得出 -->
+            <option value="zh">中文</option>
+            <option value="en">English</option>
+          </select>
+        </span>
       </label>
       <div class="dialog-actions">
         <button class="button" value="cancel" type="submit" formnovalidate data-i18n="action.cancel">取消</button>

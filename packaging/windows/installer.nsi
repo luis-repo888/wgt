@@ -27,6 +27,10 @@ InstallDir "$PROGRAMFILES64\wgt"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
+; 安装和卸载程序的图标；路径相对本脚本所在目录，由 packaging/icons/generate.sh 生成。
+!define MUI_ICON "wgt.ico"
+!define MUI_UNICON "wgt.ico"
+
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${GUI_EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "启动 ${APP_NAME}"
 

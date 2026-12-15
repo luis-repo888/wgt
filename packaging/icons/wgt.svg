@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- wgt 应用图标源文件（原创图形）：盾牌表示安全连接，波形表示隧道里的数据。
+       画布按 macOS 图标网格，主体是 824×824 的圆角方形；Windows 版由 generate.sh 裁掉四周留白。
+       配色取自界面的主色和“已连接”状态色。改完运行 generate.sh 重新生成各平台图标。 -->
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5b97f7"/>
+      <stop offset="1" stop-color="#2557c4"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#background)"/>
+  <path d="M512 250 L722 330 V500 C722 640 630 735 512 785 C394 735 302 640 302 500 V330 Z"
+    fill="none" stroke="#ffffff" stroke-width="44" stroke-linejoin="round"/>
+  <path d="M372 520 C422 440 462 440 512 520 C562 600 602 600 652 520"
+    fill="none" stroke="#3cc489" stroke-width="44" stroke-linecap="round"/>
+</svg>

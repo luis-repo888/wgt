@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22">
+  <!-- 菜单栏模板图标：已连接，实心盾牌，波形镂空（与应用图标一致）。 -->
+  <defs>
+    <mask id="wave-cutout">
+      <rect width="22" height="22" fill="#fff"/>
+      <path d="M6.9 11.1 C8.5 8.6 9.4 8.6 11 11.1 C12.6 13.6 13.5 13.6 15.1 11.1"
+        fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round"/>
+    </mask>
+  </defs>
+  <path d="M11 2.5 L17.7 5 V10.5 C17.7 15 14.8 18 11 19.5 C7.2 18 4.3 15 4.3 10.5 V5 Z" fill="#000" stroke="#000" stroke-width="1.6" stroke-linejoin="round" mask="url(#wave-cutout)"/>
+</svg>

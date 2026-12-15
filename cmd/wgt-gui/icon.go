@@ -1,4 +1,4 @@
-//go:build windows || darwin || guitest
+//go:build (windows || guitest) && !darwin
 
 package main
 
@@ -8,6 +8,8 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"wgt/internal/ipc"
 )
@@ -21,6 +23,11 @@ var stateColors = map[ipc.State]color.RGBA{
 	ipc.StateConnecting:   {R: 0xd9, G: 0xa4, B: 0x00, A: 0xff},
 	ipc.StateError:        {R: 0xd9, G: 0x36, B: 0x3e, A: 0xff},
 	ipc.StateDisconnected: {R: 0x8c, G: 0x8c, B: 0x8c, A: 0xff},
+}
+
+// setTrayIcon 设置托盘图标：Windows 托盘习惯彩色图标，用状态色区分连接状态。
+func setTrayIcon(icon *application.SystemTray, state ipc.State) {
+	icon.SetIcon(statusIcon(state))
 }
 
 // statusIcon 画一个带状态色的圆环加实心圆点，作为托盘图标；运行时生成，省去维护多份图片资源。

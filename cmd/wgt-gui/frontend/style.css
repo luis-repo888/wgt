@@ -22,9 +22,19 @@
   --color-text: #1b1d21;
   --color-muted: #5c6370;
   --color-primary: #2f6fde;
+  --color-primary-hover: #2862c8;
   --color-primary-text: #ffffff;
+  --color-neutral: #e9ebef;
+  --color-neutral-hover: #dfe2e7;
   --color-danger: #c62f37;
   --color-focus: #2f6fde;
+
+  /* macOS 隐藏标题栏后，交通灯按钮叠在内容左上角：这一行的高度和左侧留白 */
+  --titlebar-height: 52px;
+  --traffic-lights-width: 76px;
+
+  --control-height: 36px;
+  --button-large-height: 40px;
 
   --state-connected: #22a06b;
   --state-connecting: #8a6700;
@@ -40,6 +50,9 @@
     --color-text: #e8eaed;
     --color-muted: #a3a9b4;
     --color-primary: #4c8bf5;
+    --color-primary-hover: #5f98f7;
+    --color-neutral: #363a42;
+    --color-neutral-hover: #40454e;
     --color-danger: #ef5b62;
     --color-focus: #7aa9ff;
 
@@ -77,9 +90,30 @@ body {
 }
 
 .app-header {
+  --wails-draggable: drag;
+
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+/* macOS：标题行就是窗口的标题栏，可以拖动；左侧给交通灯按钮留位置 */
+:root[data-platform="darwin"] .app {
+  padding-top: 0;
+}
+
+:root[data-platform="darwin"] .app-header {
+  min-height: var(--titlebar-height);
+  padding-left: var(--traffic-lights-width);
+}
+
+/* Windows 用系统标题栏，里面已经有名称，内容区不再重复；标题行只剩右侧按钮，顶部留白相应减小 */
+:root[data-platform="windows"] .app-title {
+  display: none;
+}
+
+:root[data-platform="windows"] .app {
+  padding-top: var(--space-3);
 }
 
 .app-title {
@@ -116,8 +150,8 @@ body {
 .card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-5) var(--space-4);
+  gap: var(--space-4);
+  padding: var(--space-4);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-medium);
   background: var(--color-surface);
@@ -148,6 +182,8 @@ body {
 
 .details {
   margin: 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -202,6 +238,35 @@ body {
   font: inherit;
 }
 
+/* 下拉框去掉系统的渐变外观，箭头由外层的 ::after 画出；仍是原生 select，键盘和读屏行为不变 */
+.select-wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.select-wrap::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: var(--space-3);
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid var(--color-muted);
+  border-bottom: 2px solid var(--color-muted);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
+.select {
+  appearance: none;
+  height: var(--control-height);
+  padding-right: calc(var(--space-3) * 2 + 6px);
+  background: var(--color-surface);
+  cursor: pointer;
+}
+
 .select:focus-visible,
 .input:focus-visible {
   outline: 2px solid var(--color-focus);
@@ -232,15 +297,29 @@ body {
   color: var(--state-connecting);
 }
 
+/* 删除服务器：平时是不起眼的图标，悬停时才显示危险色；点击后仍有二次确认 */
 .button.button-icon {
-  padding: var(--space-2) var(--space-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+  color: var(--color-muted);
+}
+
+.button.button-icon:hover:not(:disabled) {
+  border-color: var(--color-danger);
   color: var(--color-danger);
 }
 
 .header-actions {
+  --wails-draggable: no-drag;
+
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  margin-left: auto;
 }
 
 /* 只有图标的按钮：设置齿轮 */
@@ -360,10 +439,21 @@ body {
   color: var(--color-primary-text);
 }
 
+.button-primary:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+}
+
+/* 断开是实心的中性色，和“连接”一样一眼看得出是主操作，但不用强调色 */
 .button-primary[data-variant="disconnect"] {
-  background: var(--color-surface);
-  border-color: var(--color-border);
+  background: var(--color-neutral);
+  border-color: var(--color-neutral);
   color: var(--color-text);
+}
+
+.button-primary[data-variant="disconnect"]:hover:not(:disabled) {
+  background: var(--color-neutral-hover);
+  border-color: var(--color-neutral-hover);
 }
 
 .button-danger {
@@ -373,7 +463,8 @@ body {
 }
 
 .button-large {
-  padding: var(--space-3) var(--space-4);
+  height: var(--button-large-height);
+  padding: 0 var(--space-4);
 }
 
 .button-link {

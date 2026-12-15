@@ -25,8 +25,10 @@ const (
 	appName     = "wgt VPN"
 	appUniqueID = "com.wgt.vpn.gui"
 
-	windowWidth  = 380
-	windowHeight = 560
+	windowWidth = 380
+	// 高度按内容收紧；Windows 多一条系统标题栏和底部的版本行，所以更高一些。
+	windowHeightDarwin  = 460
+	windowHeightWindows = 490
 
 	// 登录自启后等待守护进程就绪的重试次数和间隔，合计约一分钟。
 	connectOnLoginAttempts      = 20
@@ -86,10 +88,14 @@ func main() {
 	window = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            appName,
 		Width:            windowWidth,
-		Height:           windowHeight,
+		Height:           windowHeight(),
 		DisableResize:    true,
 		URL:              "/",
 		BackgroundColour: application.NewRGB(0x1b, 0x1d, 0x21),
+		// 隐藏标题栏，交通灯按钮叠在内容区左上角，和前端的标题行合成一行（见 style.css 的 --titlebar-height）。
+		Mac: application.MacWindow{
+			TitleBar: application.MacTitleBarHiddenInset,
+		},
 	})
 
 	// 关闭窗口只是隐藏到托盘，隧道由守护进程维持，退出走托盘菜单。
@@ -185,6 +191,15 @@ func connectOnLogin() {
 	}
 
 	slog.Warn("connect on login skipped, client service unavailable")
+}
+
+// windowHeight 是主窗口高度；只区分 macOS 和其他平台（Windows，以及 Linux 上的界面测试）。
+func windowHeight() int {
+	if runtime.GOOS == "darwin" {
+		return windowHeightDarwin
+	}
+
+	return windowHeightWindows
 }
 
 func showWindow(window *application.WebviewWindow) {

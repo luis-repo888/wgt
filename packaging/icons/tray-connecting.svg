@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22">
+  <!-- 菜单栏模板图标：正在连接，空心盾牌加三个点。 -->
+  <path d="M11 2.5 L17.7 5 V10.5 C17.7 15 14.8 18 11 19.5 C7.2 18 4.3 15 4.3 10.5 V5 Z" fill="none" stroke="#000" stroke-width="1.6" stroke-linejoin="round"/>
+  <circle cx="8" cy="11" r="1.1" fill="#000"/>
+  <circle cx="11" cy="11" r="1.1" fill="#000"/>
+  <circle cx="14" cy="11" r="1.1" fill="#000"/>
+</svg>

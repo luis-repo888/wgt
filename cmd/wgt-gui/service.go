@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -29,6 +30,8 @@ const (
 type AppInfo struct {
 	Version             string `json:"version"`
 	SupportsDiagnostics bool   `json:"supports_diagnostics"`
+	// Platform 是 runtime.GOOS，前端据此调整标题栏布局，并决定版本显示在主窗口还是关于面板里。
+	Platform string `json:"platform"`
 }
 
 // VPNService 的导出方法由 Wails 绑定给前端，前端用 "main.VPNService.<方法名>" 调用。
@@ -68,9 +71,9 @@ func (s *VPNService) RemoveServer(name string) (ipc.Status, error) {
 	return callDaemon(ipc.Request{Command: ipc.CommandRemoveServer, Server: name}, quickCallTimeout)
 }
 
-// AppInfo 返回界面版本和当前平台是否支持导出诊断包。
+// AppInfo 返回界面版本、运行平台，以及当前平台是否支持导出诊断包。
 func (s *VPNService) AppInfo() AppInfo {
-	return AppInfo{Version: version, SupportsDiagnostics: supportsDiagnostics()}
+	return AppInfo{Version: version, SupportsDiagnostics: supportsDiagnostics(), Platform: runtime.GOOS}
 }
 
 // ExportDiagnostics 让用户选择保存位置，生成脱敏后的诊断包并在访达中选中；用户取消时返回空路径。

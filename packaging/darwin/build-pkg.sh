@@ -37,10 +37,11 @@ assemble_root() {
     local version="$3"
     local app="${root}/Applications/${APP_NAME}"
 
-    mkdir -p "${app}/Contents/MacOS" "${root}/usr/local/bin" "${root}/${UNINSTALL_DIR}" \
-        "${root}/Library/LaunchDaemons"
+    mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources" "${root}/usr/local/bin" \
+        "${root}/${UNINSTALL_DIR}" "${root}/Library/LaunchDaemons"
 
     cp "${bin_dir}/wgt-gui" "${app}/Contents/MacOS/wgt-gui"
+    cp "${REPO_ROOT}/packaging/darwin/wgt.icns" "${app}/Contents/Resources/wgt.icns"
     sed -e "s/__VERSION__/${version}/g" -e "s/__MIN_MACOS__/${MACOS_MIN_VERSION}/g" \
         "${REPO_ROOT}/packaging/darwin/Info.plist" >"${app}/Contents/Info.plist"
     install -m 755 "${bin_dir}/wgt-client" "${root}/usr/local/bin/wgt-client"
