@@ -35,7 +35,9 @@ make test lint       # 单元测试 + golangci-lint（linux/windows/darwin 三�
 sudo make e2e        # 端到端测试：网络命名空间 + 真实 nginx + 内核 WG，需要 root
 ```
 
-macOS 安装包需要在 Mac 上构建：`packaging/darwin/build-pkg.sh 0.1.0`。设置 `SIGN_APP_IDENTITY`、`SIGN_PKG_IDENTITY`、`NOTARY_PROFILE` 时会顺带签名和公证。
+版本号默认按 git tag 计算：正好在 `v0.1.1` 上是 `0.1.1`；之后第 5 个提交是 `0.1.2-dev.5`，有未提交改动时再加 `.dirty`。正式发版时显式指定：`make package VERSION=0.1.2`。
+
+macOS 安装包需要在 Mac 上构建：`packaging/darwin/build-pkg.sh [版本号]`。设置 `SIGN_APP_IDENTITY`、`SIGN_PKG_IDENTITY`、`NOTARY_PROFILE` 时会顺带签名和公证。
 
 ## 服务端部署
 

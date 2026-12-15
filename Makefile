@@ -2,7 +2,15 @@
 # macOS GUI 用 Wails 的 purego 后端，不需要 CGO，可以在 Linux 上交叉编译；
 # 正式发布建议在 Mac 上用默认的 cgo 后端构建并签名（见 packaging/darwin/build-pkg.sh）。
 
-VERSION ?= 0.1.0
+# 不传 VERSION 时按 git tag 计算（规则见 packaging/version.sh），正式发版时显式传入。
+# 用 := 只算一次，避免每次引用都重新调用 git。
+ifndef VERSION
+VERSION := $(shell packaging/version.sh)
+endif
+ifeq ($(VERSION),)
+$(error cannot determine VERSION, run packaging/version.sh to see why)
+endif
+
 BIN     := bin
 DIST    := dist
 LDFLAGS := -s -w -X main.version=$(VERSION)

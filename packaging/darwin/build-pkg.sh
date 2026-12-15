@@ -36,13 +36,15 @@ assemble_root() {
     local bin_dir="$2"
     local version="$3"
     local app="${root}/Applications/${APP_NAME}"
+    # Info.plist 的两个版本字段只能是数字和点，开发版去掉 -dev.N 后缀；完整版本号写在二进制里。
+    local bundle_version="${version%%-*}"
 
     mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources" "${root}/usr/local/bin" \
         "${root}/${UNINSTALL_DIR}" "${root}/Library/LaunchDaemons"
 
     cp "${bin_dir}/wgt-gui" "${app}/Contents/MacOS/wgt-gui"
     cp "${REPO_ROOT}/packaging/darwin/wgt.icns" "${app}/Contents/Resources/wgt.icns"
-    sed -e "s/__VERSION__/${version}/g" -e "s/__MIN_MACOS__/${MACOS_MIN_VERSION}/g" \
+    sed -e "s/__VERSION__/${bundle_version}/g" -e "s/__MIN_MACOS__/${MACOS_MIN_VERSION}/g" \
         "${REPO_ROOT}/packaging/darwin/Info.plist" >"${app}/Contents/Info.plist"
     install -m 755 "${bin_dir}/wgt-client" "${root}/usr/local/bin/wgt-client"
     install -m 755 "${REPO_ROOT}/packaging/darwin/uninstall.sh" "${root}/${UNINSTALL_DIR}/uninstall.sh"
@@ -89,7 +91,11 @@ main() {
         return 1
     fi
 
-    local version="${1:-0.1.0}"
+    local version="${1:-}"
+    if [[ -z "${version}" ]]; then
+        version="$("${REPO_ROOT}/packaging/version.sh")"
+    fi
+
     local output="${REPO_ROOT}/dist/wgt-${version}-darwin-amd64.pkg"
 
     work_dir="$(mktemp -d)"
