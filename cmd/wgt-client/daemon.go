@@ -83,7 +83,7 @@ func (d *daemon) handle(ctx context.Context, req ipc.Request) ipc.Response {
 	case ipc.CommandConnect:
 		err = d.connect(ctx, req.Server)
 	case ipc.CommandDisconnect:
-		err = d.disconnect()
+		d.disconnect()
 	case ipc.CommandStatus:
 	case ipc.CommandImportConfig:
 		err = d.importConfig(req.Server, req.Config)
@@ -156,24 +156,31 @@ func (d *daemon) connectLocked(ctx context.Context, name string) error {
 	return nil
 }
 
-// defaultServerLocked 返回未指定名字时要连接的服务器：正在使用的，否则是上次连接的。
+// defaultServerLocked 返回未指定名字时要连接的服务器：正在使用的或 watchdog 正在重试的，否则是上次连接的。
 func (d *daemon) defaultServerLocked() string {
 	if d.tunnel != nil {
 		return d.tunnel.server
+	}
+
+	if d.wantConnected {
+		return d.wantServer
 	}
 
 	return d.store.lastServer()
 }
 
 // disconnect 断开隧道并停止自动重建。
-func (d *daemon) disconnect() error {
+// 还原失败不返回给调用方：隧道已经关闭，常见原因是网络切换后排除路由已被系统清掉，用户无从处理。
+func (d *daemon) disconnect() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	d.wantConnected = false
 	d.lastErr = nil
 
-	return d.teardownLocked()
+	if err := d.teardownLocked(); err != nil {
+		slog.Warn("teardown incomplete", "error", err)
+	}
 }
 
 func (d *daemon) teardownLocked() error {
@@ -386,6 +393,11 @@ func (d *daemon) status() ipc.Status {
 	}
 
 	if d.tunnel == nil {
+		// 隧道没建起来但 watchdog 还在重试：报 connecting，界面才会显示“断开”让用户取消。
+		if d.wantConnected {
+			status.State = ipc.StateConnecting
+		}
+
 		d.fillFromConfig(&status)
 		return status
 	}

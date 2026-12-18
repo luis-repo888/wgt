@@ -1,10 +1,19 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"net/netip"
 	"net/url"
 	"testing"
 	"time"
+
+	"golang.zx2c4.com/wireguard/device"
+	"golang.zx2c4.com/wireguard/tun/tuntest"
+
+	"wgt/internal/ipc"
+	"wgt/internal/transport"
+	"wgt/internal/wsbind"
 )
 
 func TestParseDeviceStats(t *testing.T) {
@@ -72,5 +81,69 @@ func TestStatusReportsVersionWithoutConfig(t *testing.T) {
 
 	if status.HasConfig {
 		t.Error("HasConfig = true for a missing config file")
+	}
+}
+
+// 手动连接失败后 watchdog 还在重试：状态必须是 connecting 并指向正在重试的服务器，界面才会给出“断开”。
+func TestStatusReportsPendingRetryAsConnecting(t *testing.T) {
+	d := newDaemon(t.TempDir())
+
+	for _, host := range []string{"sg.example.com", "jp.example.com"} {
+		if _, err := d.store.save("", testClientConfig(host)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := d.store.setLastServer("sg.example.com"); err != nil {
+		t.Fatal(err)
+	}
+
+	d.wantConnected = true
+	d.wantServer = "jp.example.com"
+	d.lastErr = errors.New("resolve jp.example.com: no such host")
+
+	status := d.status()
+
+	if status.State != ipc.StateConnecting {
+		t.Errorf("State = %q, want %q", status.State, ipc.StateConnecting)
+	}
+
+	if status.Server != "jp.example.com" {
+		t.Errorf("Server = %q, want the server being retried", status.Server)
+	}
+
+	if status.Error != d.lastErr.Error() {
+		t.Errorf("Error = %q, want %q", status.Error, d.lastErr)
+	}
+
+	d.disconnect()
+
+	status = d.status()
+	if status.State != ipc.StateDisconnected || status.Server != "sg.example.com" {
+		t.Errorf("after disconnect: State = %q, Server = %q", status.State, status.Server)
+	}
+}
+
+// 网络切换后排除路由已被系统清掉，还原会报错；隧道其实已经断开，不应该把这个错误报给用户。
+func TestDisconnectIgnoresRestoreErrors(t *testing.T) {
+	d := newDaemon(t.TempDir())
+
+	bind := wsbind.New(transport.DialConfig{})
+	logger := device.NewLogger(device.LogLevelSilent, "")
+	d.wantConnected = true
+	d.tunnel = &tunnel{
+		device:     device.NewDevice(tuntest.NewChannelTUN().TUN(), bind, logger),
+		bind:       bind,
+		restoreNet: func() error { return errors.New("route not in table") },
+		server:     "sg",
+	}
+
+	resp := d.handle(context.Background(), ipc.Request{Command: ipc.CommandDisconnect})
+	if resp.Error != "" || resp.Status.State != ipc.StateDisconnected {
+		t.Fatalf("disconnect response: Error = %q, State = %q", resp.Error, resp.Status.State)
+	}
+
+	if d.tunnel != nil || d.wantConnected {
+		t.Errorf("after disconnect: tunnel = %v, wantConnected = %v", d.tunnel, d.wantConnected)
 	}
 }

@@ -16,6 +16,7 @@ import (
 
 	"wgt/internal/ipc"
 	"wgt/internal/logfile"
+	"wgt/internal/netcfg"
 )
 
 const (
@@ -128,6 +129,9 @@ func serveDaemon(ctx context.Context, options serviceOptions) error {
 	if err := d.store.migrateLegacy(); err != nil {
 		slog.Warn("migrate legacy client config failed", "error", err)
 	}
+
+	// 上次异常退出可能留下 DNS 配置，监听之前先清掉，这时还没有任何隧道。
+	netcfg.CleanupStale()
 
 	ln, err := ipc.Listen()
 	if err != nil {

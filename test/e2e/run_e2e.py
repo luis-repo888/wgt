@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -98,6 +99,19 @@ REMOTE_ONLY_IP = "198.51.100.1"
 CHROME_JA4_CIPHER_HASH = "8daaf6152771"
 
 CONNECT_TIMEOUT = 20.0
+
+# 保活检查：空闲时间要超过 nginx 模板里的 proxy_read_timeout（60s），证明 ping/pong 能刷新它。
+# 客户端消失后，服务端内核 WireGuard 还会重试握手约 105 秒（等 15s 没回应后重试 90s），
+# 这些包同样刷新读超时，所以僵死连接约在 105 + 60 秒后被回收，再留出余量。
+IDLE_SECONDS = 75
+STALE_RECLAIM_TIMEOUT = 200.0
+STALE_RECOVERY_TIMEOUT = 120.0
+
+# wgt-server 每接受一条连接记一行这样的日志，用来数重连次数。
+SERVER_CONNECT_LOG = 'msg="client connected"'
+
+# user list 输出里 ONLINE 是第 4 列。
+USER_LIST_ONLINE_COLUMN = 3
 
 PERF_SCENARIOS: list[tuple[str, str | None]] = [
     ("clean link", None),
@@ -863,6 +877,58 @@ def check_limits(ctx: Context, server_config: Path) -> None:
         stop(iperf_server)
 
 
+def online_sessions(ctx: Context, server_config: Path, user_id: str) -> int:
+    """从 user list 读出用户的在线连接数；列之间至少两个空格，列内只有单个空格。"""
+    listing = server_cli(ctx, SITE_SG, server_config, "user", "list")
+    for line in listing.splitlines():
+        fields = re.split(r"\s{2,}", line.strip())
+        if fields[0] == user_id and len(fields) > USER_LIST_ONLINE_COLUMN:
+            return int(fields[USER_LIST_ONLINE_COLUMN])
+
+    raise RuntimeError(f"user {user_id} not found in user list:\n{listing}")
+
+
+def check_idle_and_stale_sessions(ctx: Context, server_config: Path) -> None:
+    """空闲连接靠 ping/pong 撑过 nginx 的读超时；客户端无声消失后，僵死连接被及时回收。"""
+    server_log = ctx.workdir / f"server-{SITE_SG.name}.log"
+    connects_before = server_log.read_text().count(SERVER_CONNECT_LOG)
+    time.sleep(IDLE_SECONDS)
+    reconnects = server_log.read_text().count(SERVER_CONNECT_LOG) - connects_before
+    ctx.record(
+        f"keepalive: idle tunnel survives {IDLE_SECONDS}s without reconnecting",
+        reconnects == 0 and can_ping(CLIENT_NS, TUNNEL_SERVER_IP),
+        f"{reconnects} reconnect(s)",
+    )
+
+    # 两端 veth 全部丢包：客户端发不出 FIN，服务端只能靠 nginx 的读超时发现连接已死。
+    set_netem("loss 100%")
+    started = time.monotonic()
+    try:
+        reclaimed = wait_until(
+            lambda: online_sessions(ctx, server_config, "alice") == 0,
+            STALE_RECLAIM_TIMEOUT,
+            interval=2,
+        )
+        ctx.record(
+            "keepalive: half-open connection is reclaimed after the client vanishes",
+            reclaimed,
+            f"{time.monotonic() - started:.0f}s",
+        )
+    finally:
+        set_netem(None)
+
+    started = time.monotonic()
+    recovered = wait_until(
+        lambda: can_ping(CLIENT_NS, TUNNEL_SERVER_IP), STALE_RECOVERY_TIMEOUT
+    )
+    sessions = online_sessions(ctx, server_config, "alice")
+    ctx.record(
+        "keepalive: tunnel back after the link recovers, one session online",
+        recovered and sessions == 1,
+        f"{time.monotonic() - started:.1f}s, {sessions} session(s)",
+    )
+
+
 def wg_peer_count(site: ServerSite) -> int:
     return len(run(["wg", "show", site.wg_interface, "peers"], ns=SERVER_NS).split())
 
@@ -1440,6 +1506,7 @@ def main() -> int:
         check_wire_traffic(ctx)
         check_user_stats(ctx, server_config)
         check_limits(ctx, server_config)
+        check_idle_and_stale_sessions(ctx, server_config)
         check_user_delete(ctx, server_config)
         check_multi_server(ctx, jp_config)
         check_recovery(ctx, server_config)

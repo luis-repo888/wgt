@@ -131,7 +131,10 @@ func addWindowsExclusionRoute(tunnelLUID winipcfg.LUID, serverAddr netip.Addr, u
 	destination := hostPrefix(serverAddr)
 	nextHop := best.NextHop.Addr()
 
-	if err := best.InterfaceLUID.AddRoute(destination, nextHop, best.Metric); err != nil {
+	// 守护进程上次异常退出会留下同一条路由，这时查到的最优路由就是它自己：已存在等于已经加好，
+	// 照常登记撤销，断开时一并删掉。
+	err = best.InterfaceLUID.AddRoute(destination, nextHop, best.Metric)
+	if err != nil && !errors.Is(err, windows.ERROR_OBJECT_ALREADY_EXISTS) {
 		return fmt.Errorf("add exclusion route: %w", err)
 	}
 
@@ -178,3 +181,6 @@ func isBetterRoute(candidate *winipcfg.MibIPforwardRow2, current *winipcfg.MibIP
 
 	return candidate.Metric < current.Metric
 }
+
+// CleanupStale 在守护进程启动时调用；Windows 上 DNS 配在 wintun 网卡上，网卡随进程消失，没有需要清理的残留。
+func CleanupStale() {}

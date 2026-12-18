@@ -136,3 +136,6 @@ func applyLinuxDNS(settings Settings, undo *undoStack) error {
 
 	return nil
 }
+
+// CleanupStale 在守护进程启动时调用；Linux 上 DNS 配在 TUN 网卡上，网卡随进程消失，没有需要清理的残留。
+func CleanupStale() {}

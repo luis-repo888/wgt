@@ -83,7 +83,7 @@ type Status struct {
 	Error     string `json:"error,omitempty"`
 	HasConfig bool   `json:"has_config"`
 
-	// Server 是当前连接的服务器；未连接时是上次连接（下次默认连接）的服务器。
+	// Server 是当前连接或正在重试的服务器；未连接时是上次连接（下次默认连接）的服务器。
 	Server  string          `json:"server,omitempty"`
 	Servers []ServerSummary `json:"servers,omitempty"`
 

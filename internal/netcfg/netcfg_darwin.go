@@ -80,6 +80,10 @@ func addDarwinExclusionRoute(serverAddr netip.Addr, undo *undoStack) error {
 		args = append(args, "-interface", route.iface)
 	}
 
+	// 守护进程上次异常退出会留下同一条路由，再 add 会报 File exists；先删一次（通常并不存在，忽略失败），
+	// 效果等同 Linux 上的 ip route replace。
+	_, _ = runCommand("route", "-q", "-n", "delete", family, destination)
+
 	if _, err := runCommand("route", args...); err != nil {
 		return err
 	}
@@ -116,6 +120,15 @@ func applyDarwinDNS(settings Settings, undo *undoStack) error {
 	})
 
 	return nil
+}
+
+// CleanupStale 在守护进程启动时调用，删掉上次异常退出留下的 DNS 配置：
+// 动态存储里的键不随进程消失，留着的话系统 DNS 会一直指向隧道内已经不通的地址。
+func CleanupStale() {
+	// 键通常不存在，scutil 这时只打印提示；真的失败也不影响启动，记下来即可。
+	if _, err := runScutil(fmt.Sprintf("remove %s\n", dnsServiceKey)); err != nil {
+		slog.Warn("remove stale dns config failed", "error", err)
+	}
 }
 
 func runScutil(script string) (string, error) {

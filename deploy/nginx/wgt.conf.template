@@ -40,7 +40,9 @@ server {
     index index.html;
 
     location = __SECRET_PATH__ {
-        limit_conn wgt_conn 8;
+        # 按来源 IP 计数，同一办公室的用户共用一个出口 IP：上限要容得下全部用户（设计规模 50 人以内）
+        # 加上掉线重连时新旧连接短暂并存，这里只用来挡住配置泄露后的滥用。
+        limit_conn wgt_conn 64;
         limit_req zone=wgt_req burst=20 nodelay;
 
         proxy_pass http://__BACKEND__;
@@ -50,9 +52,11 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
 
-        # 隧道是长连接，客户端每 15 秒 ping 一次，超时只用于回收僵死连接。
-        proxy_read_timeout 1h;
-        proxy_send_timeout 1h;
+        # 客户端每 15 秒 ping 一次，wgt-server 回的 pong 会刷新这个计时，正常连接不会超时；
+        # 客户端异常掉线（没有 FIN）时靠它回收：内核 WireGuard 停止重试握手（约两分钟）后再过 60 秒关闭，
+        # 否则僵死连接会一直占着 limit_conn 的名额。
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
 
         # 升级后的连接按 proxy_buffer_size 搬运数据，默认 4k/8k 会导致大量小读写。
         proxy_buffer_size 64k;
